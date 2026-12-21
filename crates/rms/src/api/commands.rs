@@ -82,8 +82,22 @@ pub async fn run(
         Command::Unsync => PlayerCommand::Unsync,
         Command::Enqueue { item, mode, start } => {
             let item = resolve_query(server, item).await?;
+            // a video goes on from where it was stopped
+            let seek = match (&item, mode) {
+                (Item::Video { id, restart }, EnqueueMode::Play) if *restart != Some(true) => {
+                    server
+                        .library
+                        .video(*id)
+                        .and_then(|v| crate::video::watching::resume_position(&v))
+                }
+                _ => None,
+            };
             let how = match mode {
-                EnqueueMode::Play => Enqueue::Play { start, fade: None },
+                EnqueueMode::Play => Enqueue::Play {
+                    start,
+                    fade: None,
+                    seek,
+                },
                 EnqueueMode::Add => Enqueue::Add,
                 EnqueueMode::Next => Enqueue::Next,
             };
@@ -125,6 +139,7 @@ pub async fn run(
             let how = Enqueue::Play {
                 start: None,
                 fade: None,
+                seek: None,
             };
             let out = execute(server, p, PlayerCommand::Enqueue { entries, how })?;
             return Ok(CommandResult {

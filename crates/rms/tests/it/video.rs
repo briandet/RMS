@@ -307,3 +307,231 @@ async fn a_player_without_a_screen_plays_a_videos_sound() {
     assert_eq!(queue["items"][0]["title"], "Clip");
     assert_eq!(queue["items"][0]["format"], "vid");
 }
+
+const SUBTITLES: &str = "1\n00:00:01,000 --> 00:00:03,000\nFirst line\n\n\
+                         2\n00:00:41,000 --> 00:00:43,000\nForty-one\n";
+
+/// `PATCH /api/v1/videos/{id}`: (status, body).
+async fn patch_video(http: u16, id: i64, body: Value) -> (u16, Value) {
+    tokio::task::spawn_blocking(move || {
+        let path = format!("/api/v1/videos/{id}");
+        let (code, text) = http_json(http, "PATCH", &path, Some(&body.to_string()));
+        (code, serde_json::from_str(&text).unwrap_or(Value::Null))
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subtitles_and_going_on_where_a_video_was_stopped() {
+    need_ffmpeg!();
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    let videos = dir.path().join("videos");
+    std::fs::create_dir_all(&music).unwrap();
+    // a minute of video with English subtitles in it, and German ones next to it
+    let plain = dir.path().join("plain.mkv");
+    make_video(&plain, "libx264", 60);
+    let srt = dir.path().join("subs.srt");
+    std::fs::write(&srt, SUBTITLES).unwrap();
+    std::fs::create_dir_all(&videos).unwrap();
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(&plain)
+        .arg("-i")
+        .arg(&srt)
+        .args(["-map", "0", "-map", "1", "-c", "copy", "-c:s", "srt"])
+        .args(["-metadata:s:s:0", "language=eng"])
+        .arg(videos.join("Film.mkv"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(
+        videos.join("Film.de.srt"),
+        SUBTITLES.replace("First line", "Erste Zeile"),
+    )
+    .unwrap();
+    std::fs::write(videos.join("Film 2.srt"), SUBTITLES).unwrap();
+
+    let server = start_server(&music);
+    let http = server.http;
+    patch_settings(http, json!({"video_dirs": [videos.to_str().unwrap()]})).await;
+    let mut list = Value::Null;
+    for _ in 0..100 {
+        list = get(http, "/api/v1/videos").await;
+        if list["total"] == 1 && list["scanning"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let film = &list["videos"][0];
+    let id = film["id"].as_i64().unwrap();
+    assert_eq!(
+        film["subtitles"],
+        json!([
+            {"id": "s0", "label": "English", "language": "en"},
+            {"id": "f:de.srt", "label": "German", "language": "de"},
+        ]),
+        "{film}"
+    );
+    // none is shown until one is chosen, or the settings name a language
+    assert_eq!(film.get("subtitle"), None);
+    assert_eq!(film["watched"], false);
+    assert_eq!(film.get("position"), None);
+
+    // a track as WebVTT, timed for a stream that starts 40 seconds in
+    let (code, head, vtt) = bytes(
+        http,
+        &format!("/api/v1/videos/{id}/subtitles?track=s0&offset=40"),
+    )
+    .await;
+    let vtt = String::from_utf8(vtt).unwrap();
+    assert_eq!(code, 200, "{vtt}");
+    assert!(head.to_lowercase().contains("text/vtt"), "{head}");
+    assert!(vtt.starts_with("WEBVTT"), "{vtt}");
+    assert!(
+        vtt.contains("00:00:01.000 --> 00:00:03.000\nForty-one"),
+        "{vtt}"
+    );
+    assert!(!vtt.contains("First line"), "{vtt}");
+    let (_, _, de) = bytes(
+        http,
+        &format!("/api/v1/videos/{id}/subtitles?track=f%3Ade.srt"),
+    )
+    .await;
+    let de = String::from_utf8(de).unwrap();
+    assert!(
+        de.contains("00:00:01.000 --> 00:00:03.000\nErste Zeile"),
+        "{de}"
+    );
+    let (code, _, _) = bytes(http, &format!("/api/v1/videos/{id}/subtitles?track=s7")).await;
+    assert_eq!(code, 404);
+
+    // the language of the settings, then the track chosen for the video
+    let set = patch_settings(http, json!({"video_subtitles": "de"})).await;
+    assert_eq!(set["video_subtitles"], "de");
+    let film = get(http, &format!("/api/v1/videos/{id}")).await;
+    assert_eq!(film["subtitle"], "f:de.srt");
+    let (code, film) = patch_video(http, id, json!({"subtitle": "s0"})).await;
+    assert_eq!((code, &film["subtitle"]), (200, &json!("s0")));
+    let (_, film) = patch_video(http, id, json!({"subtitle": ""})).await;
+    assert_eq!(film.get("subtitle"), None);
+    let (_, film) = patch_video(http, id, json!({"subtitle": "auto"})).await;
+    assert_eq!(film["subtitle"], "f:de.srt");
+    assert_eq!(
+        patch_video(http, id, json!({"subtitle": "s9"})).await.0,
+        400
+    );
+    patch_video(http, id, json!({"subtitle": "s0"})).await;
+
+    // a browser is told the subtitles with the video
+    let url = format!(
+        "ws://127.0.0.1:{http}/api/v1/browser-player?id=tv&name=TV&formats=flc,mp3&video=1"
+    );
+    let (ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let mut b = Browser {
+        ws,
+        skipped: Vec::new(),
+    };
+    let player = recv(&mut b, "welcome").await["player"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_player(http, &player, "connected", |p| p["connected"] == true).await;
+    let play = |item: Value| {
+        let player = player.clone();
+        async move { command(http, &player, json!({"command": "enqueue", "item": item})).await }
+    };
+    play(json!({"type": "video", "id": id})).await;
+    let load = recv(&mut b, "load").await;
+    assert_eq!(load["format"], "mp4v", "{load}");
+    let subs = &load["subtitles"];
+    assert_eq!(subs["video"], id, "{load}");
+    assert_eq!(subs["active"], "s0");
+    assert_eq!(subs["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        subs["tracks"][0],
+        json!({"id": "s0", "label": "English", "language": "en",
+               "url": format!("api/v1/videos/{id}/subtitles?track=s0&offset=0.000")})
+    );
+    let (code, _, _) = bytes(
+        http,
+        &format!("/{}", subs["tracks"][1]["url"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(code, 200);
+    send(&mut b, json!({"type": "started"})).await;
+    wait_player(http, &player, "playing", |p| p["mode"] == "play").await;
+
+    // another track while it plays: loaded again where it is
+    patch_video(http, id, json!({"subtitle": "f:de.srt"})).await;
+    let load = recv(&mut b, "load").await;
+    assert_eq!(load["subtitles"]["active"], "f:de.srt", "{load}");
+    send(&mut b, json!({"type": "started"})).await;
+
+    // stopped 45 seconds in: playing it goes on a little before (at 42), from the keyframe
+    // before that (there is one every 2 s; the file's clock starts a moment before 0)
+    let (_, film) = patch_video(http, id, json!({"position": 45})).await;
+    assert_eq!(film["position"], 42.0, "{film}");
+    play(json!({"type": "video", "id": id})).await;
+    let load = recv(&mut b, "load").await;
+    let from = |load: &Value| {
+        load["subtitles"]["tracks"][0]["url"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let offset: f64 = from(&load)
+        .rsplit_once("offset=")
+        .unwrap()
+        .1
+        .parse()
+        .unwrap();
+    assert!((40.0..40.1).contains(&offset), "{load}");
+    let (_, _, video) = bytes(http, load["url"].as_str().unwrap()).await;
+    let (picture, _, secs) = probe_stream(&video);
+    assert_eq!(picture, "h264");
+    assert!((19.0..21.0).contains(&secs), "{secs} s left of 60 from 40");
+    let np = get(http, &format!("/api/v1/players/{player}")).await;
+    assert!(np["elapsed"].as_f64().unwrap() >= 40.0, "{np}");
+    // or from the beginning when asked
+    play(json!({"type": "video", "id": id, "restart": true})).await;
+    let load = recv(&mut b, "load").await;
+    assert!(from(&load).ends_with("offset=0.000"), "{load}");
+
+    // watched: nothing to go on from
+    let (_, film) = patch_video(http, id, json!({"watched": true})).await;
+    assert_eq!(film["watched"], true);
+    assert_eq!(film.get("position"), None);
+    let (_, film) = patch_video(http, id, json!({"watched": false})).await;
+    assert_eq!(film["watched"], false);
+    assert_eq!(patch_video(http, id, json!({"position": -1})).await.0, 400);
+
+    // what converts pictures: found out by trying, software where there is no GPU for it
+    let set = patch_settings(http, json!({"video_encoder": "software"})).await;
+    assert_eq!(set["video_encoder"], "software");
+    let mut used = Value::Null;
+    for _ in 0..100 {
+        used = get(http, "/api/v1/settings").await["video_encoder_used"].clone();
+        if used != "" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(used, "libx264");
+    let (code, _) = tokio::task::spawn_blocking(move || {
+        http_json(
+            http,
+            "PATCH",
+            "/api/v1/settings",
+            Some(r#"{"video_encoder": "fast"}"#),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, 400);
+}

@@ -940,6 +940,7 @@ pub fn apply_tracks(
         "load" | "play" => Enqueue::Play {
             start: play_index,
             fade,
+            seek: None,
         },
         "add" => Enqueue::Add,
         "insert" => Enqueue::Next,

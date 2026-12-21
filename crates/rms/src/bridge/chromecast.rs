@@ -42,7 +42,7 @@
 
 use super::cast_clock::{CastClock, ClockLink};
 use super::devices::{self, Device, DriverIo, Protocol};
-use super::{mac_for, FromRenderer, Identity, Pcm, ToRenderer};
+use super::{mac_for, FromRenderer, Identity, Pcm, Subtitles, ToRenderer};
 use crate::server::Server;
 use bytes::{Buf, BytesMut};
 use serde_json::{json, Value};
@@ -519,6 +519,8 @@ struct Item {
     duration: Option<f64>,
     /// For RMS's receiver app: the visualiser settings.
     custom: Option<Value>,
+    /// A video's subtitle tracks.
+    subtitles: Option<Subtitles>,
 }
 
 /// The track loaded on the device.
@@ -784,11 +786,18 @@ impl Cast {
         if self.engine_active {
             match &cmd {
                 // a video next: Cast's media handling plays it, once this track has ended
-                ToRenderer::Preload { url, format, .. } if format == VIDEO => {
-                    self.next = Some(self.video_item(url, true));
+                ToRenderer::Preload {
+                    url,
+                    format,
+                    subtitles,
+                    ..
+                } if format == VIDEO => {
+                    self.next = Some(self.video_item(url, true, subtitles.clone()));
                     return Ok(());
                 }
-                ToRenderer::Preload { url, format, pcm } => {
+                ToRenderer::Preload {
+                    url, format, pcm, ..
+                } => {
                     let item = self.item(url, format, *pcm, true);
                     return self.engine_load(item, true).await;
                 }
@@ -812,6 +821,7 @@ impl Cast {
                 format,
                 pcm,
                 autostart,
+                subtitles,
             } => {
                 self.next = None;
                 self.start_at = None;
@@ -824,7 +834,7 @@ impl Cast {
                 // a video: its own picture, not the visualiser's
                 if format == VIDEO {
                     self.visual = "video";
-                    let item = self.video_item(&url, autostart);
+                    let item = self.video_item(&url, autostart, subtitles);
                     return self.load_or_launch(item).await;
                 }
                 let mode = crate::viz::mode(&self.server, &self.mac);
@@ -844,9 +854,14 @@ impl Cast {
                 let item = self.item(&url, &format, pcm, autostart);
                 self.load_or_launch(item).await?;
             }
-            ToRenderer::Preload { url, format, pcm } => {
+            ToRenderer::Preload {
+                url,
+                format,
+                pcm,
+                subtitles,
+            } => {
                 if format == VIDEO {
-                    self.next = Some(self.video_item(&url, true));
+                    self.next = Some(self.video_item(&url, true, subtitles));
                 } else if self.viz.is_some() {
                     self.viz_add(&wav_url(&url, pcm.as_ref()));
                 } else {
@@ -1004,6 +1019,7 @@ impl Cast {
             metadata: streaming(&self.server, &self.mac, &self.io.base_url).map(|(m, _)| m),
             duration: None,
             custom: Some(self.custom("video")),
+            subtitles: None,
         };
         self.viz = Some(Viz {
             session,
@@ -1511,8 +1527,27 @@ impl Cast {
             "autoplay": item.autoplay,
             "currentTime": 0,
         });
+
         if let Some(c) = &item.custom {
             load["customData"] = c.clone();
+        }
+        // A video's subtitles go to RMS's receiver app, which gives them to its video
+        // element as the browser player does (WebVTT `<track>`s); the stock receiver
+        // ignores them.
+        if let Some(subs) = &item.subtitles {
+            let tracks: Vec<Value> = subs
+                .tracks
+                .iter()
+                .map(|t| {
+                    json!({
+                        "label": t.label,
+                        "language": t.language,
+                        "url": format!("{}{}", self.io.base_url, t.url),
+                        "active": subs.active.as_deref() == Some(t.id.as_str()),
+                    })
+                })
+                .collect();
+            load["customData"]["rms"]["subtitles"] = json!(tracks);
         }
         debug!("chromecast {}: load {}", self.mac, item.url);
         let request = self.request(&app.transport, NS_MEDIA, load).await?;
@@ -1872,13 +1907,15 @@ impl Cast {
             metadata,
             duration,
             custom: Some(self.custom(self.visual)),
+            subtitles: None,
         }
     }
 
     /// A video's stream with the picture, for Cast's media handling.
-    fn video_item(&self, url: &str, autoplay: bool) -> Item {
+    fn video_item(&self, url: &str, autoplay: bool, subtitles: Option<Subtitles>) -> Item {
         let mut item = self.item(url, VIDEO, None, autoplay);
         item.custom = Some(self.custom("video"));
+        item.subtitles = subtitles;
         item
     }
 

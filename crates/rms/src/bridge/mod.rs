@@ -55,6 +55,32 @@ pub struct Identity {
     pub accurate: bool,
 }
 
+/// The subtitles of a video ([`crate::video::subtitles`]), for a renderer that shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Subtitles {
+    /// The video's id in the library (`PATCH /api/v1/videos/{id}` chooses a track).
+    #[ts(type = "number")]
+    pub video: i64,
+    pub tracks: Vec<SubtitleSource>,
+    /// The `id` of the track to show; absent: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active: Option<String>,
+}
+
+/// A subtitle track, timed for the stream it comes with.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct SubtitleSource {
+    pub id: String,
+    pub label: String,
+    /// Two letters when known (`en`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language: Option<String>,
+    /// WebVTT, server-relative.
+    pub url: String,
+}
+
 /// What raw (`pcm`) samples are like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 pub struct Pcm {
@@ -139,6 +165,10 @@ pub enum ToRenderer {
         #[ts(optional)]
         pcm: Option<Pcm>,
         autostart: bool,
+        /// For a video (`mp4v`) that has them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subtitles: Option<Subtitles>,
     },
     /// The track after the current one: start it when the current one ends.
     Preload {
@@ -147,6 +177,9 @@ pub enum ToRenderer {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pcm: Option<Pcm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subtitles: Option<Subtitles>,
     },
     Pause,
     /// Resume, or start what was loaded without autostart; for an accurate renderer
@@ -488,10 +521,20 @@ async fn on_frame(
                         format_code(h.format.byte())
                     };
                     let pcm = (format == "pcm").then(|| pcm_of(&h));
+                    let subtitles = video
+                        .then(|| crate::video::subtitles::loaded(&identity.mac))
+                        .flatten();
                     // a start while a track plays is the next one (we asked with STMd)
                     if pb.playing && pb.asked_next {
                         pb.next = true;
-                        let _ = to.send(ToRenderer::Preload { url, format, pcm }).await;
+                        let _ = to
+                            .send(ToRenderer::Preload {
+                                url,
+                                format,
+                                pcm,
+                                subtitles,
+                            })
+                            .await;
                         return vec![*b"STMc"];
                     }
                     let autostart = matches!(h.autostart, b'1' | b'3');
@@ -506,6 +549,7 @@ async fn on_frame(
                             format,
                             pcm,
                             autostart,
+                            subtitles,
                         })
                         .await;
                     vec![*b"STMc"]

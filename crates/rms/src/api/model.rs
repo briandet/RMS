@@ -661,9 +661,13 @@ pub enum Item {
     Url {
         url: String,
     },
-    /// A video of the video library.
+    /// A video of the video library.  Played (not added), it goes on from where it was
+    /// stopped, unless `restart`.
     Video {
         id: i64,
+        #[serde(default)]
+        #[ts(optional)]
+        restart: Option<bool>,
     },
     /// The videos of a folder of the video library and of the folders below it, in order.
     Videos {
@@ -1581,6 +1585,43 @@ pub struct Video {
     /// Unix time it was first seen.
     #[ts(type = "number")]
     pub added: i64,
+    /// Where it was stopped (seconds in): playing it goes on from there.  Absent: from the
+    /// beginning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<f64>,
+    /// It has been played to its end.
+    pub watched: bool,
+    /// Its subtitle tracks: the text tracks in the file and the subtitle files next to it.
+    pub subtitles: Vec<SubtitleTrack>,
+    /// The `id` of the track shown when it plays (chosen for it, or by
+    /// `video_subtitles` of the settings); absent: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+}
+
+/// A subtitle track of a [`Video`].
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(optional_fields)]
+pub struct SubtitleTrack {
+    pub id: String,
+    pub label: String,
+    /// Two letters when known (`en`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+/// `PATCH /api/v1/videos/{id}`: what to change of a video.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+pub struct VideoPatch {
+    /// The subtitle track to show (a [`SubtitleTrack`] id); `""`: none; `"auto"`: as the
+    /// settings say.  A player showing the video now loads it again where it is.
+    pub subtitle: Option<String>,
+    /// Whether it has been played to its end.  `true` also forgets where it was stopped.
+    pub watched: Option<bool>,
+    /// Where playing it goes on from (seconds in); 0: from the beginning.
+    pub position: Option<f64>,
 }
 
 /// `GET /api/v1/videos`: a folder of the video library, or what a search finds.
@@ -1625,6 +1666,14 @@ pub struct ServerSettings {
     /// When a video's picture is converted to H.264 for the players that show it: `auto`
     /// (when it isn't what every Chromecast and browser plays), `always`, `never`.
     pub video_transcode: String,
+    /// What converts a picture: `auto` (the GPU when it can), `software`, `nvenc`, `qsv`,
+    /// `vaapi`.
+    pub video_encoder: String,
+    /// The ffmpeg encoder that comes to (`libx264`, `h264_vaapi`, …); `""` until found out.
+    pub video_encoder_used: String,
+    /// The language (`en`) subtitles are shown in when a video has them; `""`: only when
+    /// chosen for a video.
+    pub video_subtitles: String,
     /// Scan what changes in the music folders as it changes.
     pub watch_folders: bool,
     /// UPnP / DLNA renderers on the network play as players.
@@ -1752,6 +1801,8 @@ pub struct ServerSettingsPatch {
     pub media_dirs: Option<Vec<String>>,
     pub video_dirs: Option<Vec<String>>,
     pub video_transcode: Option<String>,
+    pub video_encoder: Option<String>,
+    pub video_subtitles: Option<String>,
     pub watch_folders: Option<bool>,
     pub upnp_players: Option<bool>,
     pub chromecast_players: Option<bool>,

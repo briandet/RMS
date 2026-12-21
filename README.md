@@ -218,8 +218,10 @@ The script builds a release binary (the web UI is built in), installs it as
   this browser* on, in a corner of the page, over the whole window or full screen) and
   every other player synced with them plays its sound, in step with the picture.  H.264 up
   to 1080p is sent as it is; other pictures are converted while they play (ffmpeg, which
-  video needs installed).  Subtitles and resuming a film where it stopped are not there
-  yet.  How it works: [docs/video.md](docs/video.md).
+  video needs installed), on the graphics card when ffmpeg can use it (NVENC, Quick Sync,
+  VA-API).  **Subtitles**: text tracks in the file and `.srt`/`.ass`/`.vtt` files next to
+  it, in a language set once or chosen per video.  A video that was stopped **goes on
+  from there**, and shows how far it got.  How it works: [docs/video.md](docs/video.md).
 * **TV visualiser** (Chromecasts, not in Lyrion): with `pmviz` installed (see below), a
   Chromecast plays MilkDrop visuals drawn to the music by projectM, as video with the music
   in it, instead of audio alone.  A sync group's Chromecasts share one stream, drawn and

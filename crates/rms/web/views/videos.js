@@ -8,10 +8,10 @@
 //   #/library/videos/<folder>        a folder (its path, encoded)
 //   #/library/videos?q=<words>       the videos a search finds
 
-import { getVideos, rescanVideos } from '../api.js';
+import { getVideos, rescanVideos, patchVideo } from '../api.js';
 import { browserPlayer } from '../browser-player.js';
 import { withMenu } from './menu.js';
-import { h, icon, fmtDuration, plural, debounce, toast } from '../util.js';
+import { h, icon, fmtDuration, fmtTime, plural, debounce, toast } from '../util.js';
 import {
   enc, list, row, albumGrid, actionButtons, bigActions, pageHeader, emptyBox, errorBox, loadingBox, lazyArt,
 } from './common.js';
@@ -26,21 +26,58 @@ function resolution(v) {
   return `${[1440, 1080, 720, 576, 480].find((n) => lines >= n - 40) || lines}p`;
 }
 
-function videoCard(ctx, v) {
-  const sub = [+v.duration ? fmtDuration(v.duration) : null, resolution(v)].filter(Boolean).join(' · ');
+/**
+ * @param {import('../api-types').Video} v
+ * @param {() => void} changed  what is kept of it changed: list again
+ */
+function videoCard(ctx, v, changed) {
+  // stopped part-way: playing it goes on from there
+  const at = +v.position || 0;
+  const sub = [
+    at ? `${fmtTime(at)} of ${fmtTime(v.duration || 0)}` : +v.duration ? fmtDuration(v.duration) : null,
+    resolution(v),
+    v.subtitles.length ? 'CC' : null,
+  ].filter(Boolean).join(' · ');
+  const art = lazyArt(v.artwork, { fallback: 'film' });
+  if (at && v.duration) {
+    art.append(h('span', { class: 'video-progress', role: 'presentation' },
+      h('span', { style: `width: ${Math.min(100, (100 * at) / v.duration).toFixed(1)}%` })));
+  }
+  if (v.watched && !at) art.append(h('span', { class: 'video-watched', title: 'Watched', 'aria-label': 'Watched' }, icon('check')));
   const actions = actionButtons(ctx, 'video_id', v.id, v.title);
   const card = h('div', { class: 'card video-card', role: 'listitem' },
-    h('button', { class: 'card-link', type: 'button', 'aria-label': `Play ${v.title}`, onclick: () => ctx.playItem('load', 'video_id', v.id, v.title) },
-      lazyArt(v.artwork, { fallback: 'film' }),
-      h('span', { class: 'card-title', title: v.title }, v.title),
-      h('span', { class: 'card-sub' }, sub || ' ')),
+    h('button', { class: 'card-link', type: 'button', 'aria-label': at ? `Go on with ${v.title} at ${fmtTime(at)}` : `Play ${v.title}`,
+      onclick: () => ctx.playItem('load', 'video_id', v.id, v.title) },
+    art,
+    h('span', { class: 'card-title', title: v.title }, v.title),
+    h('span', { class: 'card-sub' }, sub || ' ')),
     actions);
+  const set = (patch, said) => async () => {
+    try {
+      await patchVideo(v.id, patch);
+      if (said) toast(said);
+      changed();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
   // (no playlists or mixes: those are music)
   return withMenu(card, () => [v.title, [
-    { label: 'Play now', icon: 'play', run: () => ctx.playItem('load', 'video_id', v.id, v.title) },
+    { label: at ? `Go on at ${fmtTime(at)}` : 'Play now', icon: 'play', run: () => ctx.playItem('load', 'video_id', v.id, v.title) },
+    at && { label: 'Play from the beginning', icon: 'play', run: () => ctx.playItem('load', 'video_restart', v.id, v.title) },
     { label: 'Play next', icon: 'playnext', run: () => ctx.playItem('insert', 'video_id', v.id, v.title) },
     { label: 'Add to queue', icon: 'add', run: () => ctx.playItem('add', 'video_id', v.id, v.title) },
-  ]], actions);
+    'sep',
+    v.watched && !at
+      ? { label: 'Mark as not watched', icon: 'close', run: set({ watched: false }) }
+      : { label: 'Mark as watched', icon: 'check', run: set({ watched: true }) },
+    ...(v.subtitles.length ? ['sep',
+      ...[{ id: '', label: 'No subtitles' }, ...v.subtitles].map((t) => ({
+        label: t.id ? `Subtitles: ${t.label}` : t.label,
+        icon: (v.subtitle || '') === t.id ? 'check' : 'blank',
+        run: set({ subtitle: t.id }, t.id ? `Subtitles: ${t.label}` : 'Subtitles off'),
+      }))] : []),
+  ].filter(Boolean)], actions);
 }
 
 /** Where the picture shows, for the selected player: a line under the toolbar. */
@@ -114,7 +151,7 @@ export function videosPage(v, id) {
         const grid = albumGrid();
         grid.classList.add('video-grid');
         grid.setAttribute('aria-label', 'Videos');
-        grid.append(...r.videos.map((x) => videoCard(v.ctx, x)));
+        grid.append(...r.videos.map((x) => videoCard(v.ctx, x, () => { if (v.alive) load(); })));
         out.push(grid);
       }
     }

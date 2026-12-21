@@ -7,6 +7,10 @@
 //! for the players that show video ([`shows`]): a Chromecast with a screen, a web browser.
 //! Both start at the same moment of the file, so the group's sync keeps them together.
 
+pub mod encoder;
+pub mod subtitles;
+pub mod watching;
+
 use crate::player::song::{TrackInfo, VideoInfo};
 use crate::player::Player;
 use crate::server::Server;
@@ -81,6 +85,8 @@ pub struct Probe {
     pub start_time: f64,
     /// Seconds its frames are reordered over (`has_b_frames` frames).
     pub reorder_delay: f64,
+    /// Its text subtitle tracks.
+    pub subtitles: Vec<rms_library::video::SubtitleStream>,
 }
 
 /// Probe a file (blocking).  `None` when ffprobe can't read it.
@@ -126,6 +132,29 @@ fn parse_probe(v: &serde_json::Value) -> Option<Probe> {
         audio_codec: text(of("audio"), "codec_name"),
         start_time: num(&v["format"]["start_time"]).unwrap_or(0.0),
         reorder_delay: video.map_or(0.0, reorder_delay),
+        subtitles: streams
+            .iter()
+            .filter(|s| s["codec_type"] == "subtitle")
+            .enumerate()
+            // (numbered among all subtitle streams, as ffmpeg's `0:s:<n>` counts them)
+            .filter_map(|(n, s)| {
+                let codec = s["codec_name"].as_str()?;
+                let tag = |k: &str| {
+                    s["tags"][k]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_string)
+                };
+                subtitles::is_text_codec(codec).then(|| rms_library::video::SubtitleStream {
+                    index: n as u32,
+                    codec: codec.to_string(),
+                    language: tag("language"),
+                    title: tag("title"),
+                    forced: s["disposition"]["forced"].as_i64() == Some(1),
+                })
+            })
+            .collect(),
     })
 }
 
@@ -155,6 +184,7 @@ fn info_of(v: &Video) -> VideoInfo {
         has_audio: v.audio_codec.is_some(),
         start_time: v.start_time,
         reorder_delay: v.reorder_delay,
+        id: v.id,
     }
 }
 
@@ -191,9 +221,11 @@ fn video_from_file(path: &Path, folder: &str) -> Option<Video> {
         audio_codec: p.audio_codec,
         start_time: p.start_time,
         reorder_delay: p.reorder_delay,
+        subtitles: p.subtitles,
         size,
         mtime,
         added: crate::util::now_secs(),
+        ..Default::default()
     })
 }
 
@@ -341,64 +373,80 @@ fn last_keyframe(packets: &str, t: f64) -> Option<f64> {
 /// ffmpeg arguments for the stream with the picture: H.264 (copied or converted) and AAC
 /// stereo in fragmented MP4 on stdout, from `plan.start`.
 pub fn stream_args(server: &Server, path: &Path, v: &VideoInfo, plan: Plan) -> Vec<String> {
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let mut add = |args: &[&str]| a.extend(args.iter().map(|s| s.to_string()));
+    fn add(a: &mut Vec<String>, args: &[&str]) {
+        a.extend(args.iter().map(|s| s.to_string()));
+    }
+    let mut a = Vec::new();
+    add(&mut a, &["-hide_banner", "-loglevel", "error", "-nostdin"]);
+    // (what converts the picture: the GPU when it can)
+    let encoder = (!plan.copy).then(|| encoder::get(server));
+    if let Some(e) = encoder {
+        a.extend(e.input_args(&encoder::vaapi_device(server)));
+    }
     let file = path.to_string_lossy();
     if plan.copy && plan.start > 0.0 {
         // The file is opened twice.  A copied picture starts at its keyframe, which ffmpeg
         // finds when asked for a moment past it (see SEEK_PAST; its timestamps are moved
         // back by as much); the sound is cut exactly at the keyframe.
-        add(&["-ss", &format!("{:.3}", plan.start + SEEK_PAST)]);
-        add(&["-itsoffset", &format!("{SEEK_PAST:.3}"), "-i", &file]);
+        add(&mut a, &["-ss", &format!("{:.3}", plan.start + SEEK_PAST)]);
+        add(
+            &mut a,
+            &["-itsoffset", &format!("{SEEK_PAST:.3}"), "-i", &file],
+        );
         if v.has_audio {
-            add(&["-ss", &format!("{:.3}", plan.start), "-i", &file]);
-            add(&["-map", "0:v:0", "-map", "1:a:0"]);
+            add(&mut a, &["-ss", &format!("{:.3}", plan.start), "-i", &file]);
+            add(&mut a, &["-map", "0:v:0", "-map", "1:a:0"]);
         } else {
-            add(&["-map", "0:v:0"]);
+            add(&mut a, &["-map", "0:v:0"]);
         }
     } else {
         if plan.start > 0.0 {
-            add(&["-ss", &format!("{:.3}", plan.start)]);
+            add(&mut a, &["-ss", &format!("{:.3}", plan.start)]);
         }
-        add(&["-i", &file, "-map", "0:v:0"]);
+        add(&mut a, &["-i", &file, "-map", "0:v:0"]);
         if v.has_audio {
-            add(&["-map", "0:a:0"]);
+            add(&mut a, &["-map", "0:a:0"]);
         }
     }
-    add(&["-sn", "-dn"]);
-    if plan.copy {
-        add(&["-c:v", "copy"]);
-        if v.codec.as_deref() == Some("hevc") {
-            add(&["-tag:v", "hvc1"]);
+    add(&mut a, &["-sn", "-dn"]);
+    match encoder {
+        None => {
+            add(&mut a, &["-c:v", "copy"]);
+            if v.codec.as_deref() == Some("hevc") {
+                add(&mut a, &["-tag:v", "hvc1"]);
+            }
         }
-    } else {
-        let quality = match server.prefs.server.get_i64("videoQuality") {
-            q if (10..=40).contains(&q) => q,
-            _ => DEFAULT_QUALITY,
-        };
-        add(&[
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            &quality.to_string(),
-        ]);
-        // (no B-frames: they would show the picture late; see `sound_delay`)
-        add(&["-bf", "0", "-pix_fmt", "yuv420p"]);
-        add(&["-vf", &format!("scale=-2:'min({},ih)'", max_height(server))]);
-        // a keyframe every two seconds: a player starts and recovers quickly
-        add(&["-force_key_frames", "expr:gte(t,n_forced*2)"]);
+        Some(e) => {
+            let quality = match server.prefs.server.get_i64("videoQuality") {
+                q if (10..=40).contains(&q) => q,
+                _ => DEFAULT_QUALITY,
+            };
+            let filter = format!(
+                "scale=-2:'min({},ih)',{}",
+                max_height(server),
+                e.filter_tail()
+            );
+            add(&mut a, &["-vf", &filter]);
+            a.extend(e.output_args(quality));
+            // a keyframe every two seconds: a player starts and recovers quickly
+            add(&mut a, &["-force_key_frames", "expr:gte(t,n_forced*2)"]);
+        }
     }
     if v.has_audio {
-        add(&["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"]);
+        add(
+            &mut a,
+            &["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"],
+        );
     }
-    add(&["-max_muxing_queue_size", "1024"]);
-    add(&["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]);
-    add(&["-frag_duration", "1000000", "-f", "mp4", "pipe:1"]);
+    add(&mut a, &["-max_muxing_queue_size", "1024"]);
+    add(
+        &mut a,
+        &["-movflags", "+frag_keyframe+empty_moov+default_base_moof"],
+    );
+    add(
+        &mut a,
+        &["-frag_duration", "1000000", "-f", "mp4", "pipe:1"],
+    );
     a
 }
 
@@ -567,6 +615,31 @@ fn scan_dirs(server: &Server, dirs: &[String]) -> anyhow::Result<ScanSummary> {
     Ok(summary)
 }
 
+/// Find out which encoder converts pictures, in the background (it takes a moment).
+pub fn spawn_encoder_check(server: &Arc<Server>) {
+    if !server.has_ffmpeg() {
+        return;
+    }
+    let server = server.clone();
+    crate::util::spawn_blocking(move || encoder::get(&server));
+}
+
+/// Load a video again where it is, on the players that play it now (its subtitle track
+/// changed): a seek to the moment it is at.
+pub fn reload(server: &Server, url: &str) {
+    for p in server.players() {
+        let c = p.controller();
+        let mut c = c.lock();
+        if !c.is_master(p.id) || c.is_stopped() {
+            continue;
+        }
+        if c.playing_song().is_some_and(|s| s.track.url == url) {
+            let at = c.playing_song_elapsed();
+            c.jump_to_time(&format!("{at:.3}"), true);
+        }
+    }
+}
+
 /// Scan in the background (at startup, when the folders change, with a library rescan).
 pub fn spawn_scan(server: &Arc<Server>) {
     if !server.has_ffmpeg() {
@@ -601,6 +674,24 @@ mod tests {
         assert_eq!(p.audio_codec.as_deref(), Some("ac3"));
         assert_eq!(p.duration, Some(5400.25));
         assert_eq!(p.start_time, 0.042);
+        assert!(p.subtitles.is_empty());
+        // text subtitles are kept, by their number among the subtitle streams
+        let v = serde_json::json!({
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264"},
+                {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                 "tags": {"language": "eng"}},
+                {"codec_type": "subtitle", "codec_name": "subrip",
+                 "tags": {"language": "ger", "title": "Deutsch"}, "disposition": {"forced": 1}},
+            ],
+            "format": {},
+        });
+        let subs = parse_probe(&v).unwrap().subtitles;
+        assert_eq!(subs.len(), 1);
+        assert_eq!((subs[0].index, subs[0].codec.as_str()), (1, "subrip"));
+        assert_eq!(subs[0].language.as_deref(), Some("ger"));
+        assert_eq!(subs[0].title.as_deref(), Some("Deutsch"));
+        assert!(subs[0].forced);
         // a music file with a cover: no video in it
         let v = serde_json::json!({
             "streams": [
@@ -644,6 +735,7 @@ mod tests {
             has_audio: true,
             start_time: 0.0,
             reorder_delay: 0.08,
+            id: 0,
         };
         // the sound of a copied picture waits for its reordered frames
         let at = |copy| Plan { copy, start: 0.0 };

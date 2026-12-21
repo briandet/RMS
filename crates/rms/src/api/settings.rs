@@ -32,6 +32,13 @@ pub fn server_settings(server: &Arc<Server>) -> ServerSettings {
             v @ ("always" | "never") => v.to_string(),
             _ => "auto".to_string(),
         },
+        video_encoder: Some(prefs.get_str("videoEncoder"))
+            .filter(|e| crate::video::encoder::is_choice(e))
+            .unwrap_or_else(|| "auto".into()),
+        video_encoder_used: crate::video::encoder::known(server)
+            .map(|e| e.codec().to_string())
+            .unwrap_or_default(),
+        video_subtitles: prefs.get_str("videoSubtitles"),
         watch_folders: prefs.get_bool("autorescan"),
         upnp_players: prefs.get_bool("bridgeUpnp"),
         chromecast_players: prefs.get_bool("bridgeChromecast"),
@@ -208,6 +215,20 @@ pub async fn update_server_settings(
             ));
         }
     }
+    if let Some(v) = &patch.video_encoder {
+        if !crate::video::encoder::is_choice(v) {
+            return Err(CommandError::Invalid(
+                "video_encoder must be auto, software, nvenc, qsv or vaapi".into(),
+            ));
+        }
+    }
+    if let Some(v) = &patch.video_subtitles {
+        if v.len() > 16 || !v.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            return Err(CommandError::Invalid(
+                "video_subtitles is a language code like en, or empty".into(),
+            ));
+        }
+    }
     if let Some(v) = &patch.video_transcode {
         if !["auto", "always", "never"].contains(&v.as_str()) {
             return Err(CommandError::Invalid(
@@ -367,6 +388,16 @@ pub async fn update_server_settings(
     }
     if let Some(v) = patch.video_transcode {
         server.prefs.server.set("videoTranscode", json!(v));
+    }
+    if let Some(v) = patch.video_subtitles {
+        server
+            .prefs
+            .server
+            .set("videoSubtitles", json!(v.to_lowercase()));
+    }
+    if let Some(v) = patch.video_encoder {
+        server.prefs.server.set("videoEncoder", json!(v));
+        crate::video::spawn_encoder_check(server);
     }
     if let Some(dirs) = patch.video_dirs {
         let mut unique: Vec<String> = Vec::new();

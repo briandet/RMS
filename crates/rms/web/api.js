@@ -145,6 +145,12 @@ export const getFolder = (id, p) => api(withQuery('folders', { ...p, id }));
  */
 export const getVideos = (p) => api(withQuery('videos', p));
 /** Scan the video folders now. */
+/**
+ * Change what is kept of a video: `subtitle` (a track id, '' none, 'auto'), `watched`,
+ * `position`.
+ * @returns {Promise<import('./api-types').Video>}
+ */
+export const patchVideo = (id, patch) => api(`videos/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
 export const rescanVideos = () => api('videos/rescan', { method: 'POST', body: {}, timeout: 600000 });
 
 /** @returns {Promise<SearchResults>} */
@@ -260,6 +266,8 @@ export function itemFor(key, value) {
   if (key === 'year') return { type: 'year', year: +value };
   if (key === 'url') return { type: 'url', url: String(value) };
   if (key === 'video_id') return { type: 'video', id: +value };
+  // from its beginning, not from where it was stopped
+  if (key === 'video_restart') return { type: 'video', id: +value, restart: true };
   // a folder of the video library, by its path
   if (key === 'video_folder') return { type: 'videos', folder: String(value) };
   // favorites and Spotify menu items are addressed by their BrowseItem id string

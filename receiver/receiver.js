@@ -105,6 +105,25 @@ function applySettings(s) {
 }
 
 /** `draw`, `video` or `off` (see the top). */
+/**
+ * A video's subtitles (WebVTT, timed for its stream): tracks of the media element, the
+ * chosen one showing.  `tracks`: [{label, language, url, active}], or nothing.
+ */
+function setSubtitles(tracks) {
+  media.querySelectorAll('track').forEach((t) => t.remove());
+  for (const t of Array.isArray(tracks) ? tracks : []) {
+    if (!t || !t.active || !t.url) continue;
+    const el = document.createElement('track');
+    el.kind = 'subtitles';
+    el.label = t.label || 'Subtitles';
+    if (t.language) el.srclang = t.language;
+    el.src = t.url;
+    el.default = true;
+    media.append(el);
+    el.track.mode = 'showing';
+  }
+}
+
 function setMode(m) {
   mode = ['draw', 'video', 'off'].includes(m) ? m : 'draw';
   document.body.classList.toggle('draw', mode === 'draw');
@@ -396,6 +415,7 @@ function startCast() {
     const video = String(req.media?.contentType || '').startsWith('video/');
     setMode(video ? 'video' : rms.visualizer);
     applySettings(rms);
+    setSubtitles(video ? rms.subtitles : null);
     return req;
   });
   player.addEventListener(framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {

@@ -56,6 +56,15 @@ B-frames and needs none of that.
 
 The sound in the video stream is always AAC stereo at 48 kHz (192 kbit/s).
 
+With `videoEncoder` (`auto`, `software`, `nvenc`, `qsv`, `vaapi`) the converting is done
+by the **GPU's encoder** (`video/encoder.rs`): `auto` takes the first of NVENC, Quick Sync
+and VA-API that works, else libx264.  Whether one works is found by encoding a few frames
+with it, once, at startup and when the setting changes; one that is asked for and doesn't
+work is replaced by libx264, with a warning in the log.  VA-API encodes on
+`/dev/dri/renderD128` (`videoVaapiDevice`).  The quality number is libx264's CRF and the
+others' QP.  The picture is decoded and scaled on the processor either way: every ffmpeg
+and driver can do that, and encoding is the expensive part.
+
 ### Seeking
 
 A copied picture can only start at a keyframe.  So a seek in a video that is copied goes to
@@ -91,6 +100,46 @@ When a video and a music track follow each other, the renderer changes between i
 and audio players at the track change (browser: `browser-player.js` keeps the preloaded
 track until the current one ends; Chromecast: the next `LOAD`).
 
+## Subtitles
+
+A video's subtitles are the text tracks in the file (SubRip, ASS, `mov_text`, WebVTT; found
+when it is probed, `videos.subtitles`) and the subtitle files next to it (`Film.srt`,
+`Film.en.srt`, `Film.de.forced.ass`, `.vtt`; looked for when asked, so one added later is
+there at once).  `video/subtitles.rs` gives each an id (`s0` for the file's first subtitle
+stream, `f:en.srt` for a file by the rest of its name), a label and a language.
+
+Which one shows: the one chosen for the video (`videos.subtitle`; `PATCH
+/api/v1/videos/{id}` with `subtitle`, from the video's menu in the Videos tab or the web
+player's control bar), else the first in the language the settings name (`videoSubtitles`,
+empty by default: none), a full track before a forced one.
+
+The players that show the picture get them as **WebVTT**, apart from the stream (`GET
+/api/v1/videos/{id}/subtitles?track=s0&offset=612.5`).  ffmpeg converts a track once, into
+the cache folder; `offset` is where the player's stream starts in the video, and the cues
+are moved back by it (`subtitles::shift`), because a player's clock starts at 0 with its
+stream.  The list of tracks, their URLs and the one to show travel with the renderer's
+`load` (`subtitles`): the browser player gives the chosen one to its `<video>` as a
+`<track>`; the Chromecast driver passes them to RMS's receiver app (`customData`), which
+does the same with its video element.
+
+Changing the track while the video plays loads it again where it is (`video::reload`: a
+seek to the current position, for the whole group), so every screen changes and nothing
+needs a message of its own.  It costs a moment of buffering, and with a copied picture a
+step back to the keyframe before.
+
+## Going on where a video was stopped
+
+While a video of the library plays, `video/watching.rs` notes every 5 seconds how far in it
+is (`videos.position`, from 15 seconds in).  In its last 3% (at least 20 seconds: the
+credits) it is marked watched instead and the position forgotten.
+
+Playing a video (`enqueue` of a `video` item, to play now) starts 3 seconds before that
+position, by the queue's ordinary seek-at-start, so the whole sync group starts there; with
+`"restart": true` it starts at the beginning.  Adding it to the queue, playing a folder, and
+the track changes of a queue start at the beginning.  The Videos tab shows a stopped video's
+position on its poster and offers "Play from the beginning" and "Mark as watched" in its
+menu.
+
 ## The video library
 
 Kept apart from music at every level:
@@ -107,7 +156,9 @@ Kept apart from music at every level:
 (the file name tidied up: `The.Film.2019.mkv` is "The Film 2019"), the folder it is in
 relative to its video folder (how the tab is browsed), length, codecs, picture size, the
 timestamp the file starts at and its frames' reorder delay (both for the streams above),
-size and mtime (for change detection) and when it was added.  A wipe and rescan of the music library leaves it
+size and mtime (for change detection), when it was added, and what watching it left: where
+it was stopped, whether it was played to its end, and the subtitle track chosen for it.  A
+file that changes keeps those.  A wipe and rescan of the music library leaves it
 alone.
 
 The scan (`video::scan`) walks `videodirs` at startup, when the folders change, with every
@@ -124,10 +175,13 @@ entry.
 * `GET /api/v1/videos?folder=<path>` – the sub-folders and videos of a folder (`""`: the top);
   `?q=<words>` – videos whose title has every word, in all folders.
 * `GET /api/v1/videos/{id}`, `GET /api/v1/videos/{id}/thumb`
+* `PATCH /api/v1/videos/{id}`: `subtitle`, `watched`, `position`
+* `GET /api/v1/videos/{id}/subtitles?track=&offset=` – a subtitle track as WebVTT
 * `POST /api/v1/videos/rescan`
 * queue: `{"command": "enqueue", "item": {"type": "video", "id": 12}}`, or
   `{"type": "videos", "folder": "Shows/Season 1"}` for a folder's videos in order.
-* settings: `video_dirs`, `video_transcode`.
+* settings: `video_dirs`, `video_transcode`, `video_encoder` (and `video_encoder_used`),
+  `video_subtitles`.
 * a queue entry or now-playing track of a video has `format: "vid"`.
 
 Lyrion and Subsonic clients don't see the video library; they can still control a player
@@ -138,16 +192,30 @@ that plays one.
 `crates/rms/tests/it/video.rs` plays generated clips to a sync group of a browser player
 and a Squeezebox: the library and its API, the two streams (fragmented MP4 with H.264 and
 AAC for the browser, FLAC for the Squeezebox), the synced start, a seek to a keyframe, a
-converted picture, and a video played by URL to a player without a screen.  The web player
-was run in Chromium against the server.  Not run on real hardware: a Chromecast's video
-playback uses the receiver's existing `video/*` path and the driver's existing clock, but
-how tightly a TV holds the picture to other rooms' sound is unmeasured.
+converted picture, and a video played by URL to a player without a screen; then subtitles
+(tracks in the file and next to it, WebVTT at an offset, the choice travelling with the
+`load`, a change while playing) and going on where a video was stopped.  The web player was
+run in Chromium against the server, subtitles and resuming included.
+
+Not run on real hardware:
+
+* **Chromecast.**  Its video playback uses the receiver's existing `video/*` path and the
+  driver's existing clock, and its subtitles the same `<track>` the browser uses, but none
+  of it has been seen on a TV, and how tightly a TV holds the picture to other rooms' sound
+  is unmeasured.  Subtitles need the receiver app of this version (`receiver/`).
+* **GPU encoders.**  The ffmpeg options for NVENC, Quick Sync and VA-API are written from
+  their documentation; the machine this was developed on has no GPU, so only the choice
+  between them and the fall back to libx264 have run.
 
 ## Not done yet
 
-* Subtitles, choosing among audio tracks, surround sound (the first audio track, as stereo).
-* Remembering where a film was stopped.
-* Converting with the GPU (the visualiser's `h264_vaapi` path could be shared).
+* Subtitles that are pictures (Blu-ray PGS, DVD VobSub): only text tracks are offered.
+  Showing them would mean drawing them into a converted picture.
+* Choosing among audio tracks, surround sound (the first audio track, as stereo).
+* Decoding on the GPU: a converted picture is decoded and scaled on the processor and only
+  encoded on the GPU.
+* A GPU encoder that fails in the middle of a video isn't replaced (one that doesn't work at
+  all is, see above).
 * A Chromecast given by address is only known to have a screen once its receiver app has
   run once; until then it gets the sound.
 * A visualiser TV that owns its group's visualiser stream changes to a video only when that

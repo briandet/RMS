@@ -486,6 +486,29 @@ export function render(node, { ctx }) {
           .map(([v, l]) => h('option', { value: v, selected: (settings.video_transcode || 'auto') === v }, l))),
       h('p', { class: 'muted small' }, 'A picture every screen plays (H.264 up to 1080p) is sent as it is; anything else is converted while it plays, which takes a fast server.'));
 
+    const pick = (label, key, options, help, after) => {
+      const id = fieldId();
+      const value = settings[key] ?? options[0][0];
+      const all = options.some(([v]) => v === value) ? options : [...options, [value, value]];
+      return h('div', { class: 'field' },
+        h('label', { for: id }, label),
+        h('select', { id, onchange: async (e) => { await saveServer({ [key]: e.target.value }); if (after) after(); } },
+          all.map(([v, l]) => h('option', { value: v, selected: v === value }, l))),
+        help && h('p', { class: 'muted small' }, help));
+    };
+    const used = settings.video_encoder_used;
+    const encoderField = pick('Convert videos with', 'video_encoder',
+      [['auto', 'The graphics card when it can'], ['software', 'The processor (libx264)'], ['nvenc', 'NVIDIA (NVENC)'], ['qsv', 'Intel Quick Sync'], ['vaapi', 'VA-API (Intel, AMD)']],
+      used ? `In use: ${used === 'libx264' ? 'the processor (libx264)' : used}. A graphics card that can’t do it is replaced by the processor.`
+        : 'A graphics card that can’t do it is replaced by the processor.',
+      // (which one it comes to is found out in a moment)
+      () => setTimeout(() => { if (alive) renderLibrary(); }, 1500));
+    const subtitleField = pick('Subtitles', 'video_subtitles',
+      [['', 'Only when chosen for a video'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'],
+        ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'], ['pl', 'Polish'], ['cs', 'Czech'], ['hu', 'Hungarian'], ['el', 'Greek'], ['tr', 'Turkish'],
+        ['ru', 'Russian'], ['uk', 'Ukrainian'], ['he', 'Hebrew'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean']],
+      'Videos with subtitles in this language show them. A video’s own choice (its menu under Videos, or the player) comes first.');
+
     const watchId = fieldId();
     const watchField = h('div', { class: 'field check' },
       h('input', { id: watchId, type: 'checkbox', checked: watching, onchange: async (e) => {
@@ -606,7 +629,7 @@ export function render(node, { ctx }) {
           ' (non-commercial use), and takes a second or two per song in the background, with the sound analysis. '),
         effState && h('span', { class: 'small block', role: settings.effnet_status === 'failed' ? 'alert' : null }, effState)));
 
-    libSection.replaceChildren(h('h2', { id: 'set-library' }, 'Library'), nameForm, dirsForm, watchField, videoForm, transcodeField, artForm, onlineField, mbField, keyForm, effField, lbField, editField, recent);
+    libSection.replaceChildren(h('h2', { id: 'set-library' }, 'Library'), nameForm, dirsForm, watchField, videoForm, transcodeField, encoderField, subtitleField, artForm, onlineField, mbField, keyForm, effField, lbField, editField, recent);
   }
 
   // ---------------------------------------------------------------- scan

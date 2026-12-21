@@ -39,6 +39,7 @@ pub const MIGRATIONS: &[&str] = &[
     SCHEMA_V12_SPECTRUM,
     SCHEMA_V13_EFFNET_COLUMNS,
     SCHEMA_V14_VIDEOS,
+    SCHEMA_V15_VIDEO_WATCHING,
 ];
 
 const SCHEMA_V1: &str = r#"
@@ -578,6 +579,17 @@ CREATE TABLE videos (
   added       INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX videos_folder ON videos (folder);
+"#;
+
+/// Watching videos: where one was stopped, and its subtitles.
+const SCHEMA_V15_VIDEO_WATCHING: &str = r#"
+ALTER TABLE videos ADD COLUMN position REAL;        -- seconds in, where it was stopped; NULL: not begun, or finished
+ALTER TABLE videos ADD COLUMN watched INTEGER NOT NULL DEFAULT 0;  -- 1: played to its end
+ALTER TABLE videos ADD COLUMN played_at INTEGER;    -- Unix time it last played
+ALTER TABLE videos ADD COLUMN subtitles TEXT NOT NULL DEFAULT '[]';  -- its text subtitle tracks (JSON, see video.rs)
+ALTER TABLE videos ADD COLUMN subtitle TEXT;        -- the track chosen for it; '': none; NULL: as the settings say
+-- (probed again by the next scan, for their subtitle tracks)
+UPDATE videos SET mtime = 0;
 "#;
 
 const SCHEMA_V10_TRACK_COVERS: &str = r#"

@@ -456,6 +456,7 @@ async fn create_mix(server: Arc<Server>, mut r: Request) -> Request {
         _ => Enqueue::Play {
             start: None,
             fade: None,
+            seek: None,
         },
     };
     let id = |k: &str| r.param(k).and_then(|v| v.parse::<i64>().ok());

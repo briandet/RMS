@@ -49,6 +49,8 @@ pub fn server_defaults() -> PrefMap {
         ("playlistdir", json!("")),
         ("videodirs", json!([])),
         ("videoTranscode", json!("auto")),
+        ("videoEncoder", json!("auto")),
+        ("videoSubtitles", json!("")),
         ("ignoredarticles", json!("The El La Los Las Le Les")),
         ("splitList", json!(";")),
         ("groupdiscs", json!(1)),

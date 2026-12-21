@@ -174,7 +174,7 @@ const settings = {
   visualizer_quality: { value: 30, min: 18, max: 45 },
   visualizer_preset_seconds: { value: 30, min: 5, max: 600 },
   visualizer_receiver_app: '',
-  video_dirs: ['/srv/videos'], video_transcode: 'auto',
+  video_dirs: ['/srv/videos'], video_transcode: 'auto', video_encoder: 'auto', video_encoder_used: 'h264_vaapi', video_subtitles: '',
 };
 // the video library: files in folders, apart from the music
 const videos = [
@@ -185,7 +185,21 @@ const videos = [
   id: i + 1, url: `file:///srv/videos/${folder ? folder + '/' : ''}${title}.mkv`, title, folder, duration,
   width: Math.round((height * 16) / 9), height, video_codec: height > 1080 ? 'hevc' : 'h264', audio_codec: 'aac',
   artwork: `imageproxy/video${i + 1}/image`, size: 700e6, added: Math.floor(Date.now() / 1000) - i * 86400,
+  // one stopped part-way, one watched; some with subtitles
+  ...(i === 1 ? { position: 312 } : {}), watched: i === 0,
+  subtitles: i < 3 ? [{ id: 's0', label: 'English', language: 'en' }, { id: 'f:de.srt', label: 'German', language: 'de' }] : [],
+  ...(i === 2 ? { subtitle: 's0' } : {}),
 }));
+function patchVideoMock(v, b) {
+  for (const k of Object.keys(b)) if (!['subtitle', 'watched', 'position'].includes(k)) throw bad(`unknown field \`${k}\``);
+  if ('subtitle' in b) {
+    if (b.subtitle && b.subtitle !== 'auto' && !v.subtitles.some((t) => t.id === b.subtitle)) throw bad(`no subtitle track ${b.subtitle}`);
+    if (b.subtitle && b.subtitle !== 'auto') v.subtitle = b.subtitle; else delete v.subtitle;
+  }
+  if ('watched' in b) { v.watched = !!b.watched; if (v.watched) delete v.position; }
+  if ('position' in b) { if (b.position > 0) v.position = b.position; else delete v.position; }
+  return v;
+}
 function videoList(q) {
   const dirs = settings.video_dirs;
   const base = { total: dirs.length ? videos.length : 0, configured: dirs.length > 0, scanning: false };
@@ -447,6 +461,8 @@ function patchServerSettings(b) {
     if (k === 'spotify_bitrate' && ![96, 160, 320].includes(v)) throw bad('spotify_bitrate must be 96, 160 or 320');
     if (k === 'media_dirs' && !Array.isArray(v)) throw bad('media_dirs must be a list');
     if (k === 'video_dirs' && !Array.isArray(v)) throw bad('video_dirs must be a list');
+    if (k === 'video_encoder_used') throw bad('unknown field `video_encoder_used`');
+    if (k === 'video_encoder' && !['auto', 'software', 'nvenc', 'qsv', 'vaapi'].includes(v)) throw bad('video_encoder must be auto, software, nvenc, qsv or vaapi');
     if (k === 'video_transcode' && !['auto', 'always', 'never'].includes(v)) throw bad('video_transcode must be auto, always or never');
     if (k === 'visualizer_receiver_app') {
       const id = String(v).trim().toUpperCase();
@@ -681,7 +697,10 @@ function route(method, parts, q, body) {
     case 'videos': {
       if (id === 'rescan' && method === 'POST') return { found: settings.video_dirs.length ? videos.length : 0, updated: 0, removed: 0 };
       if (GET && !id) return videoList(q);
-      if (GET) { const v = videos.find((x) => x.id === +id); if (!v) throw notFound('video'); return v; }
+      const v = videos.find((x) => x.id === +id);
+      if (!v) throw notFound('video');
+      if (GET) return v;
+      if (method === 'PATCH') return patchVideoMock(v, body || {});
       break;
     }
     case 'folders': {

@@ -109,7 +109,8 @@ pub fn router() -> Router<Arc<Server>> {
         .route("/api/v1/folders", get(get_folder))
         .route("/api/v1/videos", get(get_videos))
         .route("/api/v1/videos/rescan", post(post_videos_rescan))
-        .route("/api/v1/videos/{id}", get(get_video))
+        .route("/api/v1/videos/{id}", get(get_video).patch(patch_video))
+        .route("/api/v1/videos/{id}/subtitles", get(get_video_subtitles))
         .route("/api/v1/videos/{id}/{file}", get(get_video_thumb))
         .route("/api/v1/search", get(get_search))
         .route("/api/v1/favorites", get(get_favorites).post(post_favorite))
@@ -940,6 +941,43 @@ async fn get_videos(
 
 async fn get_video(State(s): State<Arc<Server>>, Path(id): Path<i64>) -> Response {
     library_reply(videos::get(&s, id), "video")
+}
+
+async fn patch_video(
+    State(s): State<Arc<Server>>,
+    Path(id): Path<i64>,
+    b: Result<Json<model::VideoPatch>, JsonRejection>,
+) -> Response {
+    match body(b) {
+        Ok(p) => library_reply(videos::patch(&s, id, p).await, "video"),
+        Err(r) => r,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SubtitleParams {
+    track: String,
+    #[serde(default)]
+    offset: f64,
+}
+
+/// A subtitle track as WebVTT.
+async fn get_video_subtitles(
+    State(s): State<Arc<Server>>,
+    Path(id): Path<i64>,
+    ApiQuery(p): ApiQuery<SubtitleParams>,
+) -> Response {
+    match videos::subtitles(&s, id, p.track, p.offset).await {
+        Ok(vtt) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+            ],
+            vtt,
+        )
+            .into_response(),
+        Err(e) => library_reply::<()>(Err(e), "subtitle track"),
+    }
 }
 
 /// `thumb`, or `thumb_<w>x<h>_o` as artwork paths are sized (it has one size).

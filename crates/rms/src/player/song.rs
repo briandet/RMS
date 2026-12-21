@@ -74,6 +74,9 @@ pub struct VideoInfo {
     pub start_time: f64,
     /// How long its frames are reordered over (seconds; see `rms_library::Video`).
     pub reorder_delay: f64,
+    /// Its id in the video library; 0 for a file played by URL that isn't in it.
+    #[serde(default)]
+    pub id: i64,
 }
 
 impl TrackInfo {

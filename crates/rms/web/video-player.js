@@ -9,9 +9,9 @@
 // faster or slower for a while when told to skip or hold, so the picture stays in step with
 // the other players of its sync group, which play the video's sound.
 
-import { command } from './api.js';
+import { command, patchVideo } from './api.js';
 import { store, on, playerElapsed } from './store.js';
-import { h, icon, setIcon, fmtTime, storage } from './util.js';
+import { h, icon, setIcon, fmtTime, storage, toast } from './util.js';
 
 /** What a video's stream is (ToRenderer `format`). */
 export const VIDEO_FORMAT = 'mp4v';
@@ -57,6 +57,8 @@ export function createVideoPlayer(options) {
   let startLatency = 40;
   let playCalled = 0;
   let seeking = false;
+  /** The subtitles that came with the loaded video (ToRenderer `subtitles`). */
+  let subtitles = null;
 
   const me = () => store.players.find((p) => p.id === playerId()) || null;
   const send = (body) => { const id = playerId(); if (id) command(id, body).catch(() => {}); };
@@ -71,10 +73,15 @@ export function createVideoPlayer(options) {
     el.seek = h('input', { type: 'range', class: 'range video-seek', min: 0, max: 0, step: 1, value: 0, 'aria-label': 'Seek' });
     el.seek.addEventListener('input', () => { seeking = true; el.elapsed.textContent = fmtTime(el.seek.value); });
     el.seek.addEventListener('change', () => { seeking = false; send({ command: 'seek', position: +el.seek.value }); });
+    // subtitles: chosen for the video on the server, which loads it again with them (so
+    // every screen that shows it changes)
+    el.subs = h('select', { class: 'video-subs', 'aria-label': 'Subtitles', title: 'Subtitles', hidden: true, onchange: () => {
+      if (subtitles) patchVideo(subtitles.video, { subtitle: el.subs.value }).catch((e) => toast(`Subtitles: ${e.message}`, 'error'));
+    } });
     el.size = h('button', { class: 'icon-btn', type: 'button', onclick: () => setTheatre(!stage.classList.contains('theatre')) }, icon('expand'));
     el.full = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen', title: 'Full screen', onclick: fullscreen }, icon('fullscreen'));
     el.title = h('div', { class: 'video-title' });
-    el.bar = h('div', { class: 'video-bar' }, el.play, el.elapsed, el.seek, el.duration, el.size, el.full);
+    el.bar = h('div', { class: 'video-bar' }, el.play, el.elapsed, el.seek, el.duration, el.subs, el.size, el.full);
     stage = h('div', { id: 'video-stage', class: 'video-stage', hidden: true, role: 'region', 'aria-label': 'Video' }, video, el.title, el.bar);
     document.body.append(stage);
     setTheatre(storage.get(THEATRE) === '1', false);
@@ -215,6 +222,27 @@ export function createVideoPlayer(options) {
     }
   }
 
+  /**
+   * The video's subtitle tracks in the menu, and the chosen one on the picture: a WebVTT
+   * track timed for this stream.
+   * @param {import('./api-types').Subtitles | undefined} subs
+   */
+  function setSubtitles(subs) {
+    subtitles = subs && subs.tracks.length ? subs : null;
+    video.querySelectorAll('track').forEach((t) => t.remove());
+    el.subs.hidden = !subtitles;
+    if (!subtitles) return;
+    el.subs.replaceChildren(h('option', { value: '' }, 'Subtitles off'),
+      ...subtitles.tracks.map((t) => h('option', { value: t.id }, t.label)));
+    el.subs.value = subtitles.active || '';
+    const t = subtitles.tracks.find((x) => x.id === subtitles.active);
+    if (!t) return;
+    const track = h('track', { kind: 'subtitles', label: t.label, srclang: t.language || null, src: absolute(t.url) });
+    track.default = true;
+    video.append(track);
+    track.track.mode = 'showing';
+  }
+
   function stop() {
     loaded = false;
     startedSent = false;
@@ -224,6 +252,7 @@ export function createVideoPlayer(options) {
     endNudge();
     if (video) {
       video.pause();
+      setSubtitles(undefined);
       video.removeAttribute('src');
       video.load();
     }
@@ -243,6 +272,9 @@ export function createVideoPlayer(options) {
         autostart = !!msg.autostart;
         video.volume = volume;
         video.muted = muted;
+        // (a stream from another origin: its subtitle tracks need CORS, so it too)
+        if (new URL(absolute(msg.url), location.href).origin !== location.origin) video.crossOrigin = 'anonymous';
+        setSubtitles(msg.subtitles);
         video.src = absolute(msg.url);
         show(true);
         controls();

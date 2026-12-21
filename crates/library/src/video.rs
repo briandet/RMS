@@ -32,10 +32,37 @@ pub struct Video {
     pub mtime: i64,
     /// Unix time it was first seen.
     pub added: i64,
+    /// Where it was stopped (seconds in); `None`: not begun, or played to its end.
+    pub position: Option<f64>,
+    /// Played to its end.
+    pub watched: bool,
+    /// Unix time it last played.
+    pub played_at: Option<i64>,
+    /// The text subtitle tracks in the file.
+    pub subtitles: Vec<SubtitleStream>,
+    /// The subtitle track chosen for it (an id as `rms::video` gives them); `""`: none;
+    /// `None`: as the settings say.
+    pub subtitle: Option<String>,
+}
+
+/// A text subtitle track in a video file.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SubtitleStream {
+    /// Which of the file's subtitle streams (ffmpeg's `0:s:<index>`).
+    pub index: u32,
+    /// `subrip`, `ass`, `mov_text`, …
+    pub codec: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub forced: bool,
 }
 
 const COLUMNS: &str = "id, url, title, folder, duration, width, height, video_codec, pix_fmt, \
-                       audio_codec, start_time, size, mtime, added, reorder_delay";
+                       audio_codec, start_time, size, mtime, added, reorder_delay, \
+                       position, watched, played_at, subtitles, subtitle";
 
 fn from_row(r: &Row) -> rusqlite::Result<Video> {
     Ok(Video {
@@ -54,6 +81,11 @@ fn from_row(r: &Row) -> rusqlite::Result<Video> {
         mtime: r.get(12)?,
         added: r.get(13)?,
         reorder_delay: r.get(14)?,
+        position: r.get(15)?,
+        watched: r.get::<_, i64>(16)? != 0,
+        played_at: r.get(17)?,
+        subtitles: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
+        subtitle: r.get(19)?,
     })
 }
 
@@ -140,17 +172,18 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Store a video (new, or changed on disk: by URL); returns its id.  `added` is kept
-    /// for one already known.
+    /// Store a video (new, or changed on disk: by URL); returns its id.  `added` and what
+    /// watching it left (position, watched, the subtitle chosen) are kept for one already
+    /// known.
     pub fn save_video(&self, v: &Video) -> anyhow::Result<i64> {
         let c = self.conn()?;
         Ok(c.query_row(
             "INSERT INTO videos (url, title, folder, duration, width, height, video_codec, \
-             pix_fmt, audio_codec, start_time, size, mtime, added, reorder_delay)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             pix_fmt, audio_codec, start_time, size, mtime, added, reorder_delay, subtitles)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (url) DO UPDATE SET title = ?2, folder = ?3, duration = ?4, width = ?5,
                height = ?6, video_codec = ?7, pix_fmt = ?8, audio_codec = ?9, start_time = ?10,
-               size = ?11, mtime = ?12, reorder_delay = ?14
+               size = ?11, mtime = ?12, reorder_delay = ?14, subtitles = ?15
              RETURNING id",
             params![
                 v.url,
@@ -166,10 +199,39 @@ impl Library {
                 v.size,
                 v.mtime,
                 v.added,
-                v.reorder_delay
+                v.reorder_delay,
+                serde_json::to_string(&v.subtitles)?
             ],
             |r| r.get(0),
         )?)
+    }
+
+    /// Note where a video is (`position`: seconds in, `None`: nowhere) and whether it has
+    /// been played to its end, as of `now`.
+    pub fn set_video_progress(
+        &self,
+        id: i64,
+        position: Option<f64>,
+        watched: Option<bool>,
+        now: i64,
+    ) -> anyhow::Result<()> {
+        let c = self.conn()?;
+        c.execute(
+            "UPDATE videos SET position = ?2, watched = COALESCE(?3, watched), played_at = ?4
+             WHERE id = ?1",
+            params![id, position, watched.map(i64::from), now],
+        )?;
+        Ok(())
+    }
+
+    /// Choose a video's subtitle track (`""`: none; `None`: as the settings say).
+    pub fn set_video_subtitle(&self, id: i64, track: Option<&str>) -> anyhow::Result<()> {
+        let c = self.conn()?;
+        c.execute(
+            "UPDATE videos SET subtitle = ?2 WHERE id = ?1",
+            params![id, track],
+        )?;
+        Ok(())
     }
 
     pub fn remove_videos(&self, ids: &[i64]) -> anyhow::Result<()> {
@@ -288,6 +350,37 @@ mod tests {
             added: 7,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn what_watching_left_survives_a_rescan() {
+        let (_dir, lib) = library();
+        let mut v = video("Films", "Film");
+        let id = lib.save_video(&v).unwrap();
+        lib.set_video_progress(id, Some(600.0), None, 99).unwrap();
+        lib.set_video_subtitle(id, Some("s1")).unwrap();
+        // the file changed: probed and stored again
+        v.size = 2;
+        v.subtitles = vec![SubtitleStream {
+            index: 1,
+            codec: "subrip".into(),
+            language: Some("eng".into()),
+            ..Default::default()
+        }];
+        assert_eq!(lib.save_video(&v).unwrap(), id);
+        let got = lib.video(id).unwrap();
+        assert_eq!((got.position, got.played_at), (Some(600.0), Some(99)));
+        assert_eq!(got.subtitle.as_deref(), Some("s1"));
+        assert_eq!(got.subtitles, v.subtitles);
+        assert_eq!((got.size, got.added, got.watched), (2, 7, false));
+        // played to its end: nowhere to go on from; then no track chosen
+        lib.set_video_progress(id, None, Some(true), 100).unwrap();
+        lib.set_video_subtitle(id, None).unwrap();
+        let got = lib.video(id).unwrap();
+        assert_eq!(
+            (got.position, got.watched, got.subtitle),
+            (None, true, None)
+        );
     }
 
     #[test]

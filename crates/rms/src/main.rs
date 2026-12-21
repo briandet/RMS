@@ -118,6 +118,8 @@ async fn main() -> anyhow::Result<()> {
     crate::util::spawn(control::jive::run(server.clone()));
     watch::start(&server);
     video::spawn_scan(&server);
+    video::spawn_encoder_check(&server);
+    video::watching::start(&server);
     bridge::devices::start(&server);
 
     let shutdown = server.shutdown.clone();

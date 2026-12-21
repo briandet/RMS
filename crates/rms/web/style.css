@@ -947,3 +947,18 @@ body.video-theatre { overflow: hidden; }
   .video-stage:not(.theatre) { right: 8px; bottom: 8px; width: min(300px, calc(100vw - 16px)); }
 }
 @media (prefers-reduced-motion: reduce) { .video-title, .video-bar { transition: none; } }
+
+/* a video stopped part-way, or watched; its subtitles in the player */
+.video-card .art .video-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, .35); }
+.video-card .art .video-progress > span { display: block; height: 100%; background: var(--accent); }
+.video-watched {
+  position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0, 0, 0, .65); color: #fff;
+}
+.video-watched .icon { width: 16px; height: 16px; }
+.video-subs {
+  flex: none; max-width: 9.5em; padding: 2px 4px; font-size: .8rem;
+  color: #fff; background: rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .4); border-radius: 6px;
+}
+.video-subs option { color: #111; background: #fff; }
+.video-stage video::cue { font-family: var(--font); background: rgba(0, 0, 0, .6); color: #fff; }

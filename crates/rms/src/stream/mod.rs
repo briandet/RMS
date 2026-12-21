@@ -930,6 +930,10 @@ pub fn send_stream_start(
     // a player that shows video gets the stream with the picture, its own
     let video = song.video.as_ref().filter(|_| crate::video::shows(player));
     if let Some(video) = video {
+        // (with its subtitles, timed from where this stream starts)
+        let id = song.track.video.as_ref().map_or(0, |v| v.id);
+        let subtitles = crate::video::subtitles::for_stream(server, id, song.start_offset);
+        crate::video::subtitles::set_loaded(player.id, subtitles);
         player.set_pending_stream(gen, video.clone());
     } else if let Some(spec) = &song.spec {
         let mut spec = spec.clone();

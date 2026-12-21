@@ -68,6 +68,8 @@ own conventions:
 | `GET /api/v1/folders?id=` | page of [folder entries](#folder-entry) |
 | `GET /api/v1/videos?folder=` or `?q=` | a [folder of the video library](#videos), or the videos a search finds |
 | `GET /api/v1/videos/{id}`, `…/{id}/thumb` | a [video](#videos); its poster (JPEG) |
+| `PATCH /api/v1/videos/{id}` | `{"subtitle"?, "watched"?, "position"?}` → the [video](#videos) |
+| `GET /api/v1/videos/{id}/subtitles?track=&offset=` | a subtitle track as WebVTT, `offset` seconds earlier |
 | `POST /api/v1/videos/rescan` | scan the video folders now → `{found, updated, removed}` |
 | `GET /api/v1/search?q=&limit=` | [search results](#search) |
 | `GET /api/v1/favorites?id=` | page of [BrowseItem](#browseitem) |
@@ -766,7 +768,10 @@ Video files have a library of their own, from the video folders (`video_dirs` in
  "videos": [{"id": 12, "url": "file:///srv/videos/Shows/Season%201/Episode%201.mkv",
              "title": "Episode 1", "folder": "Shows/Season 1", "duration": 1320.5,
              "width": 1920, "height": 1080, "video_codec": "h264", "audio_codec": "aac",
-             "artwork": "api/v1/videos/12/thumb", "size": 734003200, "added": 1766300000}],
+             "artwork": "api/v1/videos/12/thumb", "size": 734003200, "added": 1766300000,
+             "position": 612.5, "watched": false, "subtitle": "s0",
+             "subtitles": [{"id": "s0", "label": "English", "language": "en"},
+                           {"id": "f:de.srt", "label": "German", "language": "de"}]}],
  "total": 42, "configured": true, "scanning": false}
 ```
 
@@ -774,10 +779,19 @@ Video files have a library of their own, from the video folders (`video_dirs` in
 `configured` whether any video folder is set, `scanning` whether a scan runs.  With `?q=`
 it lists the videos whose title has every word, from all folders.
 
+`position` is where the video was stopped (absent: not begun, or played to its end, which
+`watched` says).  `subtitles` are its text subtitle tracks, in the file (`s0`, …) and in
+subtitle files next to it (`f:de.srt`: `Episode 1.de.srt`); `subtitle` is the one shown when
+it plays: the one chosen for it, else the first in the language `video_subtitles` of the
+settings names; absent: none.  `PATCH /api/v1/videos/{id}` changes `subtitle` (a track's
+id, `""` for none, `"auto"` for what the settings say; a player showing the video loads it
+again where it is), `watched`, and `position` (seconds; 0: from the beginning).
+
 A video plays like a track: `{"command": "enqueue", "item": {"type": "video", "id": 12}}`,
 or `{"type": "videos", "folder": "Shows/Season 1"}` for the videos of a folder and the
 folders in it, in order.  Its queue entry and now-playing [track](#track) have
-`format: "vid"` and the poster as `artwork`.  Players with a screen show the picture (a
+`format: "vid"` and the poster as `artwork`.  Played now (not added or played next), a
+video goes on from its `position`; `"restart": true` in the item starts it at the beginning.  Players with a screen show the picture (a
 Chromecast on a TV, a [browser player](#browser-player) that connected with `video=1`);
 the others in its sync group play its sound.
 
@@ -862,7 +876,8 @@ changes without an event: ask again on a track change or now and then.
 
 ```json
 {"library_name": "Music", "media_dirs": ["/srv/music"], "watch_folders": true,
- "video_dirs": ["/srv/videos"], "video_transcode": "auto",
+ "video_dirs": ["/srv/videos"], "video_transcode": "auto", "video_encoder": "auto",
+ "video_encoder_used": "h264_vaapi", "video_subtitles": "",
  "upnp_players": false, "chromecast_players": false, "airplay_players": false,
  "radio_direct": false, "art_folder": "",
  "online_artist_images": false, "spotify_bitrate": 320,
@@ -888,7 +903,11 @@ changes without an event: ask again on a track change or now and then.
 `PATCH /api/v1/settings` with some of these fields changes them and returns all of them.
 Unknown fields are an error.  `video_dirs` are the folders of the [video library](#videos)
 (scanned when they change); `video_transcode` says when a video's picture is converted to
-H.264: `auto` (when it isn't what every screen plays), `always` or `never`.  `watch_folders` scans what changes in the music folders as
+H.264: `auto` (when it isn't what every screen plays), `always` or `never`; `video_encoder`
+what converts it: `auto` (the GPU when it can), `software`, `nvenc`, `qsv` or `vaapi`, and
+`video_encoder_used` (read-only) the ffmpeg encoder that comes to (`""` until it is found
+out).  `video_subtitles` is the language (`en`) whose subtitles videos show; `""`: only
+those chosen for a video.  `watch_folders` scans what changes in the music folders as
 it changes (see the README).  `radio_direct`: players fetch internet radio from the station
 themselves, as in Lyrion, rather than through the server (then radio has no
 [spectrum](#spectrum)).  `albums_matched`, `albums_uncertain` and `albums_pending` count
@@ -992,7 +1011,9 @@ one ends; `pause`, `resume`, `stop`; `volume` (0–100, `muted`).  The browser r
 nothing preloaded), `error`; and with Web Audio `clock` and `fetched`.
 
 A browser that shows videos adds `video=1`.  A [video](#videos) is then loaded with
-`format: "mp4v"`: its URL is fragmented MP4 (H.264 and AAC) for a `<video>` element, which
+`format: "mp4v"`: its URL is fragmented MP4 (H.264 and AAC) for a `<video>` element, and
+`subtitles` when it has them (`{video, tracks: [{id, label, language?, url}], active?}`: the
+tracks as WebVTT timed for this stream, and the one to show).  The element
 keeps time as above: `progress` with `jiffies`, `resume` with `at`, and `hold` and `skip` as
 a slightly slower or faster playback rate for a moment.  Without it the browser gets a
 video's sound like any track.
