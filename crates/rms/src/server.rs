@@ -701,6 +701,9 @@ impl Server {
                 ..Default::default()
             };
         }
+        if let Some(info) = crate::video::track_info(self, &e.url) {
+            return info;
+        }
         match self.library_track(e) {
             Some(t) => track_info_from_library(&t),
             None => {
@@ -864,6 +867,7 @@ pub fn track_info_from_library(t: &rms_library::Track) -> TrackInfo {
         cue_start: t.cue_start,
         cue_end: t.cue_end,
         artwork_url: None,
+        video: None,
     }
 }
 

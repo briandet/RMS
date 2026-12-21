@@ -476,7 +476,17 @@ async fn on_frame(
                         warn!("{}: strm without a request", identity.name);
                         return vec![*b"STMn"];
                     };
-                    let format = format_code(h.format.byte());
+                    // a video for a renderer that shows it: the stream with the picture
+                    // (the `strm` names the format of its sound)
+                    let video = server
+                        .player(&identity.mac)
+                        .and_then(|p| p.pending_stream())
+                        .is_some_and(|(_, spec)| spec.format == crate::video::STREAM_FORMAT);
+                    let format = if video {
+                        crate::video::STREAM_FORMAT.to_string()
+                    } else {
+                        format_code(h.format.byte())
+                    };
                     let pcm = (format == "pcm").then(|| pcm_of(&h));
                     // a start while a track plays is the next one (we asked with STMd)
                     if pb.playing && pb.asked_next {

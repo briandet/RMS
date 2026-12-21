@@ -661,6 +661,14 @@ pub enum Item {
     Url {
         url: String,
     },
+    /// A video of the video library.
+    Video {
+        id: i64,
+    },
+    /// The videos of a folder of the video library and of the folders below it, in order.
+    Videos {
+        folder: String,
+    },
     /// A favorite or a folder of favorites (`BrowseItem` id from `/favorites`).
     Favorite {
         id: String,
@@ -1540,12 +1548,83 @@ pub struct SpotifyLoginResult {
     pub user: Option<String>,
 }
 
+// ---------------------------------------------------------------- videos
+
+/// A video file of the video library (`docs/video.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(optional_fields)]
+pub struct Video {
+    pub id: i64,
+    /// What plays it (`file://…`).
+    pub url: String,
+    pub title: String,
+    /// The folder it is in, relative to its video folder (`""`: the top).
+    pub folder: String,
+    /// Seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+    /// `h264`, `hevc`, …
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    /// Codec of its first audio track; absent for a silent video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
+    /// Its poster, relative to the server root (a JPEG, 480 wide).
+    pub artwork: String,
+    /// Bytes.
+    #[ts(type = "number")]
+    pub size: i64,
+    /// Unix time it was first seen.
+    #[ts(type = "number")]
+    pub added: i64,
+}
+
+/// `GET /api/v1/videos`: a folder of the video library, or what a search finds.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct VideoList {
+    /// The folder listed (`""`: the top).
+    pub folder: String,
+    /// Names of its sub-folders.
+    pub folders: Vec<String>,
+    pub videos: Vec<Video>,
+    /// Videos in the whole library.
+    #[ts(type = "number")]
+    pub total: i64,
+    /// Video folders are set.
+    pub configured: bool,
+    /// A scan of the video folders runs.
+    pub scanning: bool,
+}
+
+/// `POST /api/v1/videos/rescan`: what the scan did.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct VideoScan {
+    /// Videos in the folders.
+    #[ts(type = "number")]
+    pub found: u64,
+    /// New or changed ones.
+    #[ts(type = "number")]
+    pub updated: u64,
+    /// Ones that are gone.
+    #[ts(type = "number")]
+    pub removed: u64,
+}
+
 // ---------------------------------------------------------------- settings
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ServerSettings {
     pub library_name: String,
     pub media_dirs: Vec<String>,
+    /// Folders of the video library (apart from the music).
+    pub video_dirs: Vec<String>,
+    /// When a video's picture is converted to H.264 for the players that show it: `auto`
+    /// (when it isn't what every Chromecast and browser plays), `always`, `never`.
+    pub video_transcode: String,
     /// Scan what changes in the music folders as it changes.
     pub watch_folders: bool,
     /// UPnP / DLNA renderers on the network play as players.
@@ -1671,6 +1750,8 @@ pub struct ListenBrainzAccountPatch {
 pub struct ServerSettingsPatch {
     pub library_name: Option<String>,
     pub media_dirs: Option<Vec<String>>,
+    pub video_dirs: Option<Vec<String>>,
+    pub video_transcode: Option<String>,
     pub watch_folders: Option<bool>,
     pub upnp_players: Option<bool>,
     pub chromecast_players: Option<bool>,

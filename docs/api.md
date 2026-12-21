@@ -66,6 +66,9 @@ own conventions:
 | `PUT /api/v1/playlists/{id}/tracks` | `{"order": [indexes]}`: reorder, removing those left out |
 | `POST /api/v1/playlists/{id}/tracks` | `{"item": Item, "position"?: n}` → `{"count"}`: add |
 | `GET /api/v1/folders?id=` | page of [folder entries](#folder-entry) |
+| `GET /api/v1/videos?folder=` or `?q=` | a [folder of the video library](#videos), or the videos a search finds |
+| `GET /api/v1/videos/{id}`, `…/{id}/thumb` | a [video](#videos); its poster (JPEG) |
+| `POST /api/v1/videos/rescan` | scan the video folders now → `{found, updated, removed}` |
 | `GET /api/v1/search?q=&limit=` | [search results](#search) |
 | `GET /api/v1/favorites?id=` | page of [BrowseItem](#browseitem) |
 | `POST /api/v1/favorites` | add a favorite: `{"url": …, "title": …}` |
@@ -751,6 +754,33 @@ title, album or artist, and returns up to `limit` (default 20) of each kind:
 {"artists": Page, "albums": Page, "tracks": Page, "genres": Page}
 ```
 
+## Videos
+
+Video files have a library of their own, from the video folders (`video_dirs` in the
+[server settings](#server-settings)); see [video.md](video.md) for how they play.
+
+`GET /api/v1/videos?folder=Shows/Season%201` lists a folder (`""`, the default: the top):
+
+```json
+{"folder": "Shows/Season 1", "folders": ["Extras"],
+ "videos": [{"id": 12, "url": "file:///srv/videos/Shows/Season%201/Episode%201.mkv",
+             "title": "Episode 1", "folder": "Shows/Season 1", "duration": 1320.5,
+             "width": 1920, "height": 1080, "video_codec": "h264", "audio_codec": "aac",
+             "artwork": "api/v1/videos/12/thumb", "size": 734003200, "added": 1766300000}],
+ "total": 42, "configured": true, "scanning": false}
+```
+
+`folders` are the names of its sub-folders, `total` the videos in the whole library,
+`configured` whether any video folder is set, `scanning` whether a scan runs.  With `?q=`
+it lists the videos whose title has every word, from all folders.
+
+A video plays like a track: `{"command": "enqueue", "item": {"type": "video", "id": 12}}`,
+or `{"type": "videos", "folder": "Shows/Season 1"}` for the videos of a folder and the
+folders in it, in order.  Its queue entry and now-playing [track](#track) have
+`format: "vid"` and the poster as `artwork`.  Players with a screen show the picture (a
+Chromecast on a TV, a [browser player](#browser-player) that connected with `video=1`);
+the others in its sync group play its sound.
+
 ## Favorites, internet radio and Spotify
 
 All are menus of [BrowseItem](#browseitem)s, the same the player menus show.
@@ -832,6 +862,7 @@ changes without an event: ask again on a track change or now and then.
 
 ```json
 {"library_name": "Music", "media_dirs": ["/srv/music"], "watch_folders": true,
+ "video_dirs": ["/srv/videos"], "video_transcode": "auto",
  "upnp_players": false, "chromecast_players": false, "airplay_players": false,
  "radio_direct": false, "art_folder": "",
  "online_artist_images": false, "spotify_bitrate": 320,
@@ -855,7 +886,9 @@ changes without an event: ask again on a track change or now and then.
 ```
 
 `PATCH /api/v1/settings` with some of these fields changes them and returns all of them.
-Unknown fields are an error.  `watch_folders` scans what changes in the music folders as
+Unknown fields are an error.  `video_dirs` are the folders of the [video library](#videos)
+(scanned when they change); `video_transcode` says when a video's picture is converted to
+H.264: `auto` (when it isn't what every screen plays), `always` or `never`.  `watch_folders` scans what changes in the music folders as
 it changes (see the README).  `radio_direct`: players fetch internet radio from the station
 themselves, as in Lyrion, rather than through the server (then radio has no
 [spectrum](#spectrum)).  `albums_matched`, `albums_uncertain` and `albums_pending` count
@@ -957,6 +990,12 @@ one ends; `pause`, `resume`, `stop`; `volume` (0–100, `muted`).  The browser r
 `FromRenderer` messages: `ready`, `started` (a loaded or preloaded track began), `progress`
 (`elapsed` and `duration` seconds, about once a second), `paused`, `resumed`, `ended` (with
 nothing preloaded), `error`; and with Web Audio `clock` and `fetched`.
+
+A browser that shows videos adds `video=1`.  A [video](#videos) is then loaded with
+`format: "mp4v"`: its URL is fragmented MP4 (H.264 and AAC) for a `<video>` element, which
+keeps time as above: `progress` with `jiffies`, `resume` with `at`, and `hold` and `skip` as
+a slightly slower or faster playback rate for a moment.  Without it the browser gets a
+video's sound like any track.
 
 One page of a browser plays at a time (its tabs and windows share its `id`).  While one
 plays, another that connects gets `{"type": "busy"}` and is closed (code 4000); with

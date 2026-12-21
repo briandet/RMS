@@ -1617,9 +1617,14 @@ impl Controller {
 
         // Several players: read a generated stream once for all of them (files are just
         // read by each).
+        // (players that show a video's picture each read their own stream of it)
+        let readers = match &song.video {
+            Some(_) => players.iter().filter(|p| !crate::video::shows(p)).count(),
+            None => players.len(),
+        };
         let shared = match song.spec.as_ref().map(|s| &s.source) {
             Some(stream::SourceKind::File { .. }) | None => None,
-            Some(_) if players.len() > 1 => Some(stream::shared::SharedSource::new(players.len())),
+            Some(_) if readers > 1 => Some(stream::shared::SharedSource::new(readers)),
             Some(_) => None,
         };
         let mut started = 0;

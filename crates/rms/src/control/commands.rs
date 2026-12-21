@@ -455,6 +455,8 @@ pub fn claim_scan(server: &Server) -> bool {
 /// tell clients and start the follow-up work (artist pictures, sonic analysis).
 pub async fn run_scans(s: &Arc<Server>, modes: Vec<rms_library::ScanMode>) {
     s.apply_library_config();
+    // (the video library has its own scan, alongside)
+    crate::video::spawn_scan(s);
     for mode in modes {
         let lib = s.library.clone();
         info!("library scan started: {:?}", mode);

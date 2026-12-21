@@ -27,6 +27,11 @@ pub fn server_settings(server: &Arc<Server>) -> ServerSettings {
     ServerSettings {
         library_name: prefs.get_str("libraryname"),
         media_dirs: prefs.get_string_list("mediadirs"),
+        video_dirs: prefs.get_string_list("videodirs"),
+        video_transcode: match prefs.get_str("videoTranscode").as_str() {
+            v @ ("always" | "never") => v.to_string(),
+            _ => "auto".to_string(),
+        },
         watch_folders: prefs.get_bool("autorescan"),
         upnp_players: prefs.get_bool("bridgeUpnp"),
         chromecast_players: prefs.get_bool("bridgeChromecast"),
@@ -203,6 +208,13 @@ pub async fn update_server_settings(
             ));
         }
     }
+    if let Some(v) = &patch.video_transcode {
+        if !["auto", "always", "never"].contains(&v.as_str()) {
+            return Err(CommandError::Invalid(
+                "video_transcode must be auto, always or never".into(),
+            ));
+        }
+    }
     let mut changes: Vec<(&str, String)> = Vec::new();
     if let Some(v) = patch.library_name {
         changes.push(("libraryname", v.trim().to_string()));
@@ -352,6 +364,21 @@ pub async fn update_server_settings(
     };
     for (name, value) in changes {
         set_pref(server, None, name, value).await?;
+    }
+    if let Some(v) = patch.video_transcode {
+        server.prefs.server.set("videoTranscode", json!(v));
+    }
+    if let Some(dirs) = patch.video_dirs {
+        let mut unique: Vec<String> = Vec::new();
+        for d in dirs.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+            if !unique.iter().any(|u| u == d) {
+                unique.push(d.to_string());
+            }
+        }
+        if unique != server.prefs.server.get_string_list("videodirs") {
+            server.prefs.server.set("videodirs", json!(unique));
+            crate::video::spawn_scan(server);
+        }
     }
     if let Some(to) = scrobble_to {
         server

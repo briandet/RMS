@@ -32,4 +32,5 @@ mod table;
 mod tag_editing;
 mod upload;
 mod upnp_player;
+mod video;
 mod watch;

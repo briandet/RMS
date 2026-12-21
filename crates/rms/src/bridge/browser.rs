@@ -9,6 +9,9 @@
 //! at the time it is told to (`resume` with `at`), and plays a little ahead or behind on
 //! `hold` and `skip`, so the server keeps it in step with the players it is synced with.
 //!
+//! A page that shows videos (`video=1`) is sent a video as `load` with format `mp4v`: MP4
+//! with the picture and the sound, for a `<video>` element.
+//!
 //! One page of a browser plays at a time (its tabs and windows share its id).  Another page
 //! that connects while one plays is told `{"type": "busy"}` and closed, unless it asks to take
 //! over (`takeover=1`, the user's "Play here"): then the page playing is told `{"type":
@@ -41,6 +44,9 @@ pub struct Params {
     pub clock: Option<String>,
     /// The highest sample rate it plays (its audio output's rate).
     pub rate: Option<u32>,
+    /// `1`: the page shows videos (it then gets a video's stream with the picture, format
+    /// `mp4v`, rather than its sound alone; see [`crate::video`]).
+    pub video: Option<String>,
     /// `1`: take the player over from another page of this browser playing it.
     pub takeover: Option<String>,
 }
@@ -93,6 +99,7 @@ pub async fn handle(
         accurate: p.clock.as_deref() == Some("1"),
     };
     let takeover = p.takeover.as_deref() == Some("1");
+    crate::video::note_browser(identity.mac, p.video.as_deref() == Some("1"));
     ws.on_upgrade(move |socket| relay(server, identity, socket, takeover))
 }
 

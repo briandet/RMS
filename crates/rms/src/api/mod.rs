@@ -11,6 +11,7 @@ pub mod settings;
 pub mod state;
 #[cfg(test)]
 mod typescript;
+pub mod videos;
 
 use crate::server::Server;
 use axum::extract::rejection::JsonRejection;
@@ -106,6 +107,10 @@ pub fn router() -> Router<Arc<Server>> {
                 .post(post_playlist_tracks),
         )
         .route("/api/v1/folders", get(get_folder))
+        .route("/api/v1/videos", get(get_videos))
+        .route("/api/v1/videos/rescan", post(post_videos_rescan))
+        .route("/api/v1/videos/{id}", get(get_video))
+        .route("/api/v1/videos/{id}/{file}", get(get_video_thumb))
         .route("/api/v1/search", get(get_search))
         .route("/api/v1/favorites", get(get_favorites).post(post_favorite))
         .route(
@@ -924,6 +929,42 @@ async fn get_artist_similar(State(s): State<Arc<Server>>, ApiPath(id): ApiPath<i
 
 async fn get_folder(State(s): State<Arc<Server>>, ApiQuery(p): ApiQuery<FolderParams>) -> Response {
     library_reply(library::folder(&s, p).await, "folder")
+}
+
+async fn get_videos(
+    State(s): State<Arc<Server>>,
+    ApiQuery(p): ApiQuery<videos::VideoParams>,
+) -> Response {
+    library_reply(videos::list(&s, p).await, "video folder")
+}
+
+async fn get_video(State(s): State<Arc<Server>>, Path(id): Path<i64>) -> Response {
+    library_reply(videos::get(&s, id), "video")
+}
+
+/// `thumb`, or `thumb_<w>x<h>_o` as artwork paths are sized (it has one size).
+async fn get_video_thumb(
+    State(s): State<Arc<Server>>,
+    Path((id, file)): Path<(i64, String)>,
+) -> Response {
+    if !file.starts_with("thumb") {
+        return error(StatusCode::NOT_FOUND, "no such video resource".to_string());
+    }
+    match videos::thumb(&s, id).await {
+        Ok(jpeg) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+                (axum::http::header::CACHE_CONTROL, "max-age=86400"),
+            ],
+            jpeg,
+        )
+            .into_response(),
+        Err(e) => library_reply::<()>(Err(e), "poster"),
+    }
+}
+
+async fn post_videos_rescan(State(s): State<Arc<Server>>) -> Response {
+    reply(videos::rescan(&s).await)
 }
 
 async fn get_search(State(s): State<Arc<Server>>, ApiQuery(p): ApiQuery<ListParams>) -> Response {

@@ -55,6 +55,25 @@ pub struct TrackInfo {
     pub cue_start: Option<f64>,
     pub cue_end: Option<f64>,
     pub artwork_url: Option<String>,
+    /// A video file: what its picture is like (see [`crate::video`]).
+    #[serde(default)]
+    pub video: Option<VideoInfo>,
+}
+
+/// The picture of a video file, as far as streaming it needs to know.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VideoInfo {
+    /// `h264`, `hevc`, …
+    pub codec: Option<String>,
+    pub pix_fmt: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    /// It has sound (else players that only play audio get silence).
+    pub has_audio: bool,
+    /// Timestamp the file starts at (seconds).
+    pub start_time: f64,
+    /// How long its frames are reordered over (seconds; see `rms_library::Video`).
+    pub reorder_delay: f64,
 }
 
 impl TrackInfo {
@@ -104,6 +123,9 @@ pub struct Song {
     pub stream_bitrate: Option<u32>,
     pub remote_meta: RemoteMeta,
     pub spec: Option<StreamSpec>,
+    /// For a video: the stream with the picture, for the players that show it (the
+    /// others get `spec`, its sound).
+    pub video: Option<StreamSpec>,
     /// Set while a remote stream that already played is being retried (`retryData`).
     pub retry: Option<RetryData>,
     pub can_seek: bool,
@@ -127,6 +149,7 @@ impl Song {
             status: SongStatus::Ready,
             stream_format: String::new(),
             direct_url: None,
+            video: None,
             start_offset: 0.0,
             stream_bitrate: None,
             remote_meta: RemoteMeta::default(),

@@ -54,6 +54,7 @@ pub mod text;
 pub mod track;
 pub mod types;
 pub mod url;
+pub mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +66,7 @@ use rusqlite::{params, OptionalExtension};
 
 pub use config::LibraryConfig;
 pub use track::Track;
+pub use video::Video;
 
 /// Ordered result hash (serde_json with `preserve_order`).
 pub type Row = serde_json::Map<String, serde_json::Value>;

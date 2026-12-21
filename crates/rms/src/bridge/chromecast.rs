@@ -24,6 +24,10 @@
 //! position into the track it plays and how far into it, and the app is told each new
 //! track (`TRACK`) for its track info.
 //!
+//! A video file ([`crate::video`]) comes as a stream with its picture (format `mp4v`): it
+//! plays through Cast's media handling, full screen, in place of any visualiser, and is
+//! kept in step the same way.
+//!
 //! The driver keeps time like a Squeezebox (an *accurate* renderer, see [`super`]), so a
 //! Chromecast plays in step with the players it is synced with.  Its clock is its own
 //! ([`CastClock`]).  Once a second it asks the app where playback is (`PING`); the app
@@ -91,6 +95,10 @@ const MIN_ADJUST: f64 = 0.025;
 /// What the device takes from `PLAY` to playing, until it has been seen (seconds): rather
 /// too little than too much, since a player ahead of the others makes them skip.
 const START_LATENCY: f64 = 0.15;
+
+/// Format of a stream with a picture in it: a video's ([`crate::video`]), or the
+/// visualiser's.
+const VIDEO: &str = crate::video::STREAM_FORMAT;
 
 /// What RMS's receiver app says (how fast it draws, what failed).
 const NS_VIZ: &str = "urn:x-cast:net.rms.visualizer";
@@ -775,6 +783,11 @@ impl Cast {
         // the receiver's Web Audio player takes the server's messages as they are
         if self.engine_active {
             match &cmd {
+                // a video next: Cast's media handling plays it, once this track has ended
+                ToRenderer::Preload { url, format, .. } if format == VIDEO => {
+                    self.next = Some(self.video_item(url, true));
+                    return Ok(());
+                }
                 ToRenderer::Preload { url, format, pcm } => {
                     let item = self.item(url, format, *pcm, true);
                     return self.engine_load(item, true).await;
@@ -808,6 +821,12 @@ impl Cast {
                     self.launching = None;
                     self.want_app = app;
                 }
+                // a video: its own picture, not the visualiser's
+                if format == VIDEO {
+                    self.visual = "video";
+                    let item = self.video_item(&url, autostart);
+                    return self.load_or_launch(item).await;
+                }
                 let mode = crate::viz::mode(&self.server, &self.mac);
                 if mode == crate::viz::Mode::Video {
                     match self.viz_item(&wav_url(&url, pcm.as_ref()), autostart) {
@@ -826,7 +845,9 @@ impl Cast {
                 self.load_or_launch(item).await?;
             }
             ToRenderer::Preload { url, format, pcm } => {
-                if self.viz.is_some() {
+                if format == VIDEO {
+                    self.next = Some(self.video_item(&url, true));
+                } else if self.viz.is_some() {
                     self.viz_add(&wav_url(&url, pcm.as_ref()));
                 } else {
                     self.next = Some(self.item(&url, &format, pcm, true));
@@ -1426,6 +1447,8 @@ impl Cast {
         self.media = None;
         match self.next.take() {
             Some(mut item) => {
+                // (a video after the visualiser's stream)
+                self.leave_viz();
                 // (read when the next track was asked for, the server may not have had it)
                 if item.metadata.is_none() {
                     let now = streaming(&self.server, &self.mac, &self.io.base_url);
@@ -1667,6 +1690,12 @@ impl Cast {
                 self.ready_held = Some(Instant::now());
                 return Ok(());
             }
+            // a video is next: on Cast's media handling
+            FromRenderer::Ended if self.next.is_some() => {
+                self.engine_active = false;
+                self.render(json!({"cmd": {"type": "stop"}})).await?;
+                return self.finished().await;
+            }
             FromRenderer::Progress { jiffies, .. } => {
                 *jiffies = jiffies.zip(self.link.offset()).map(|(j, offset)| {
                     let ours = f64::from(j) - offset;
@@ -1846,6 +1875,13 @@ impl Cast {
         }
     }
 
+    /// A video's stream with the picture, for Cast's media handling.
+    fn video_item(&self, url: &str, autoplay: bool) -> Item {
+        let mut item = self.item(url, VIDEO, None, autoplay);
+        item.custom = Some(self.custom("video"));
+        item
+    }
+
     /// What the receiver app is told with a track: the server's visualiser settings and
     /// what to show (`visual`).
     fn custom(&self, visual: &str) -> Value {
@@ -1952,7 +1988,7 @@ fn content_type(format: &str) -> &'static str {
         "ogg" => "audio/ogg",
         "ops" => "audio/ogg; codecs=opus",
         "pcm" => "audio/wav",
-        // the visualiser's video stream
+        // the visualiser's video stream, or a video's
         "mp4v" => "video/mp4",
         _ => "audio/mpeg",
     }

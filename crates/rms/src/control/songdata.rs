@@ -17,6 +17,21 @@ pub fn remote_id(url: &str) -> i64 {
 /// Render one track.  `song` (when given) supplies live metadata for remote streams.
 pub fn song_row(server: &Server, entry: &Entry, song: Option<&Song>, tags: &str) -> Row {
     if !crate::util::is_remote_url(&entry.url) {
+        // a video: what the video library (or a probe of the file) says
+        if let Some(v) = crate::video::track_info(server, &entry.url) {
+            let mut r = Row::new();
+            r.insert("id".into(), json!(remote_id(&entry.url)));
+            r.insert("title".into(), json!(v.title));
+            r.insert("url".into(), json!(entry.url));
+            r.insert("type".into(), json!(v.content_type));
+            if let Some(d) = v.secs {
+                r.insert("duration".into(), json!(d));
+            }
+            if let Some(a) = v.artwork_url {
+                r.insert("artwork_url".into(), json!(a));
+            }
+            return r;
+        }
         if let Some(t) = server.library_track(entry) {
             return server.library.track_row(&t, tags);
         }

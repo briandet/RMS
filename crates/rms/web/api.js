@@ -139,6 +139,14 @@ export const getPlaylist = (id) => api(`playlists/${encodeURIComponent(id)}`);
 export const getPlaylistTracks = (id, p) => api(withQuery(`playlists/${encodeURIComponent(id)}/tracks`, p));
 /** Music folder contents; the top of the music folders without `id`. @returns {Promise<Page<FolderEntry>>} */
 export const getFolder = (id, p) => api(withQuery('folders', { ...p, id }));
+/**
+ * A folder of the video library (`folder`), or the videos a search finds (`q`).
+ * @returns {Promise<import('./api-types').VideoList>}
+ */
+export const getVideos = (p) => api(withQuery('videos', p));
+/** Scan the video folders now. */
+export const rescanVideos = () => api('videos/rescan', { method: 'POST', body: {}, timeout: 600000 });
+
 /** @returns {Promise<SearchResults>} */
 export const search = (q, limit = 20) => api(withQuery('search', { q, limit }));
 
@@ -251,6 +259,9 @@ const ITEM_TYPES = {
 export function itemFor(key, value) {
   if (key === 'year') return { type: 'year', year: +value };
   if (key === 'url') return { type: 'url', url: String(value) };
+  if (key === 'video_id') return { type: 'video', id: +value };
+  // a folder of the video library, by its path
+  if (key === 'video_folder') return { type: 'videos', folder: String(value) };
   // favorites and Spotify menu items are addressed by their BrowseItem id string
   if (key === 'favorite_id') return { type: 'favorite', id: String(value) };
   if (key === 'spotify_id') return { type: 'spotify', id: String(value) };

@@ -463,7 +463,7 @@ pending: number, };
 
 export type Queue = { version: number, length: number, index?: number, offset: number, items: Array<Track>, };
 
-export type Item = { "type": "track", id: number, } | { "type": "tracks", ids: Array<number>, } | { "type": "album", id: number, } | { "type": "artist", id: number, } | { "type": "genre", id: number, } | { "type": "year", year: number, } | { "type": "playlist", id: number, } | { "type": "folder", id: number, } | { "type": "url", url: string, } | { "type": "favorite", id: string, } | { "type": "spotify", id: string, } | { "type": "listenbrainz", id: string, } | { "type": "radio", id: string, } | { "type": "query", q: string, sort: Array<TableSort>, };
+export type Item = { "type": "track", id: number, } | { "type": "tracks", ids: Array<number>, } | { "type": "album", id: number, } | { "type": "artist", id: number, } | { "type": "genre", id: number, } | { "type": "year", year: number, } | { "type": "playlist", id: number, } | { "type": "folder", id: number, } | { "type": "url", url: string, } | { "type": "video", id: number, } | { "type": "videos", folder: string, } | { "type": "favorite", id: string, } | { "type": "spotify", id: string, } | { "type": "listenbrainz", id: string, } | { "type": "radio", id: string, } | { "type": "query", q: string, sort: Array<TableSort>, };
 
 export type EnqueueMode = "play" | "add" | "next";
 
@@ -937,6 +937,15 @@ export type SpotifyPatch = { learn?: boolean, };
 
 export type ServerSettings = { library_name: string, media_dirs: Array<string>, 
 /**
+ * Folders of the video library (apart from the music).
+ */
+video_dirs: Array<string>, 
+/**
+ * When a video's picture is converted to H.264 for the players that show it: `auto`
+ * (when it isn't what every Chromecast and browser plays), `always`, `never`.
+ */
+video_transcode: string, 
+/**
  * Scan what changes in the music folders as it changes.
  */
 watch_folders: boolean, 
@@ -1091,7 +1100,7 @@ adventurous: number,
  */
 scrobble_to: Array<string>, };
 
-export type ServerSettingsPatch = { library_name?: string, media_dirs?: Array<string>, watch_folders?: boolean, upnp_players?: boolean, chromecast_players?: boolean, airplay_players?: boolean, radio_direct?: boolean, art_folder?: string, online_artist_images?: boolean, spotify_bitrate?: number, spotify_normalisation?: boolean, musicbrainz?: boolean, acoustid_key?: string, edit_files?: boolean, file_name_template?: string, listenbrainz?: boolean, scrobble_spotify?: boolean, effnet?: boolean, visualizer_size?: string, visualizer_render_size?: string, visualizer_fps?: string, visualizer_quality?: number, visualizer_preset_seconds?: number, visualizer_receiver_app?: string, transition_type?: number, transition_duration?: number, replay_gain_mode?: number, dont_stop_the_music?: string, adventurous?: number, scrobble_to?: Array<string>, };
+export type ServerSettingsPatch = { library_name?: string, media_dirs?: Array<string>, video_dirs?: Array<string>, video_transcode?: string, watch_folders?: boolean, upnp_players?: boolean, chromecast_players?: boolean, airplay_players?: boolean, radio_direct?: boolean, art_folder?: string, online_artist_images?: boolean, spotify_bitrate?: number, spotify_normalisation?: boolean, musicbrainz?: boolean, acoustid_key?: string, edit_files?: boolean, file_name_template?: string, listenbrainz?: boolean, scrobble_spotify?: boolean, effnet?: boolean, visualizer_size?: string, visualizer_render_size?: string, visualizer_fps?: string, visualizer_quality?: number, visualizer_preset_seconds?: number, visualizer_receiver_app?: string, transition_type?: number, transition_duration?: number, replay_gain_mode?: number, dont_stop_the_music?: string, adventurous?: number, scrobble_to?: Array<string>, };
 
 export type ScanMode = "changes" | "playlists" | "full";
 

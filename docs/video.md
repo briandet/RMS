@@ -1,0 +1,154 @@
+# Video
+
+RMS plays films and other video files next to music: they have their own folders, their own
+part of the library and their own tab in the web UI, and they play through the same queue,
+players and sync groups as music.  A player with a screen (a Chromecast on a TV, a web
+browser) shows the video; every other player of its sync group plays the video's sound, in
+step with the picture.
+
+## How a video plays
+
+A video is a queue entry like a track: a `file://` URL.  Everything the queue does (play,
+pause, seek, next, sync, alarms, every client's controls) works on it unchanged.  Two things
+differ:
+
+1. **Its metadata comes from the video library** (`Server::track_info_for`): title, length,
+   and what's in the file (`TrackInfo::video`: codec, size, whether it has sound).  Its
+   content type is `vid`, which no player takes as it is, so the sound is always converted.
+2. **Opening it makes two streams** (`stream::open_song`, `video::plan`):
+   * the **sound**, for players that only play audio: the file's first audio track through
+     ffmpeg (`-map 0:a:0 -vn`) to the group's best format, exactly as a music file that needs
+     converting.  A sync group reads it once for all its audio players.
+   * the **video**, for players that show it (`Song::video`): H.264 with AAC stereo sound in
+     fragmented MP4, one ffmpeg per player.  `send_stream_start` gives a video player this
+     stream instead of the sound as its pending stream, so the player's usual
+     `/stream.mp3?player=…` request answers with `video/mp4`.  The bridge tells the renderer
+     the format is `mp4v`.
+
+Both streams start at the same moment of the file, and each player reports how far into its
+own stream it is, so the server's sync (a start at a named moment, then small corrections)
+keeps a TV's picture and the kitchen speaker's sound together the way it keeps two speakers
+together.  Nothing about sync is special to video.
+
+One thing is evened out when the streams are made.  A copied picture with B-frames starts
+its MP4 a few frames late (the frames' reorder delay: `has_b_frames` frames, 80 ms for two
+at 25 fps), and the stream's own sound with it.  The sound-only stream is delayed by as much
+(`video::sound_delay`, ffmpeg's `adelay`) when a player shows the picture, so position *t*
+of either stream is the same moment of the film.  A converted picture is encoded without
+B-frames and needs none of that.
+
+```
+                       ┌─ ffmpeg (audio only) ─ shared ─┬─ Squeezebox
+ film.mkv ─ open_song ─┤                                └─ AirPlay speaker
+                       ├─ ffmpeg (H.264 + AAC, fMP4) ──── Chromecast (TV)
+                       └─ ffmpeg (H.264 + AAC, fMP4) ──── browser
+```
+
+### Copying or converting the picture
+
+`video::plan` decides per song (pref `videoTranscode`: `auto`, `always`, `never`):
+
+* **copy** (`-c:v copy`) when the file's video is H.264, 8-bit 4:2:0 and at most 1080 lines:
+  what every Chromecast and browser plays.  It costs next to nothing.  (`never` copies
+  whatever the codec is, for devices known to play it.)
+* **convert** otherwise: `libx264 -preset veryfast`, scaled down to 1080 lines
+  (`videoMaxHeight`) when larger, quality `videoQuality` (CRF, 21).
+
+The sound in the video stream is always AAC stereo at 48 kHz (192 kbit/s).
+
+### Seeking
+
+A copied picture can only start at a keyframe.  So a seek in a video that is copied goes to
+the keyframe at or before the asked position (`video::keyframe_before`, an `ffprobe` of the
+packets just before it), and *that* becomes the song's start for every player, the audio
+ones too.  A converted video starts exactly where asked.
+
+ffmpeg, asked to seek to a keyframe of a file with B-frames, lands on the keyframe before
+it (it seeks earlier by the reorder delay), and cuts the sound where it was asked rather
+than where the picture starts.  So the stream of a copied picture opens the file twice
+(`video::stream_args`): the picture from a moment past the keyframe (`SEEK_PAST`, with
+`-itsoffset` taking that back off its timestamps), the sound from exactly the keyframe.  A
+file whose keyframes are closer together than that is converted when sought in.
+
+### Which players show video
+
+`video::shows(player)`:
+
+* a **Chromecast** with a screen (as mDNS or the receiver app says).  The driver loads the
+  stream with Cast's media handling (`contentType: video/mp4`), which RMS's receiver app
+  already shows full screen for the visualiser video; it keeps time with the playback-rate
+  nudges it uses there.  The visualiser is not started for a video.
+* a **web browser** player that says it can (`video=1` on its WebSocket; "Show videos"
+  under Settings → This browser, on by default).  `web/video-player.js` plays the stream in
+  a `<video>` element on a stage over the page (a corner dock, the whole window, or full
+  screen), reports its position on the page's clock, starts at the named moment and nudges
+  the playback rate for sync corrections.
+
+Squeezeboxes, UPnP renderers and AirPlay speakers get the sound.  A group without a video
+player just plays the sound.
+
+When a video and a music track follow each other, the renderer changes between its video
+and audio players at the track change (browser: `browser-player.js` keeps the preloaded
+track until the current one ends; Chromecast: the next `LOAD`).
+
+## The video library
+
+Kept apart from music at every level:
+
+| | music | video |
+|---|---|---|
+| folders | `mediadirs` | `videodirs` |
+| tables | `tracks`, `albums`, … | `videos` |
+| scan | `rms_library::scanner` (tags) | `video::scan` (`ffprobe`) |
+| API | `/api/v1/albums`, … | `/api/v1/videos` |
+| web UI | Library tabs | the **Videos** tab |
+
+`videos` (schema version 14, `crates/library/src/video.rs`) has a row per file: URL, title
+(the file name tidied up: `The.Film.2019.mkv` is "The Film 2019"), the folder it is in
+relative to its video folder (how the tab is browsed), length, codecs, picture size, the
+timestamp the file starts at and its frames' reorder delay (both for the streams above),
+size and mtime (for change detection) and when it was added.  A wipe and rescan of the music library leaves it
+alone.
+
+The scan (`video::scan`) walks `videodirs` at startup, when the folders change, with every
+library rescan and on `POST /api/v1/videos/rescan`.  Files it knows with the same size and
+mtime are skipped; new ones are probed with `ffprobe`; rows whose file is gone are removed.
+A file played by URL that the library doesn't have is probed when it is played.
+
+Posters (`GET /api/v1/videos/{id}/thumb`) are a frame from a tenth of the way in, made by
+ffmpeg on first use and kept in the cache folder.  They are also the artwork of the queue
+entry.
+
+### API
+
+* `GET /api/v1/videos?folder=<path>` – the sub-folders and videos of a folder (`""`: the top);
+  `?q=<words>` – videos whose title has every word, in all folders.
+* `GET /api/v1/videos/{id}`, `GET /api/v1/videos/{id}/thumb`
+* `POST /api/v1/videos/rescan`
+* queue: `{"command": "enqueue", "item": {"type": "video", "id": 12}}`, or
+  `{"type": "videos", "folder": "Shows/Season 1"}` for a folder's videos in order.
+* settings: `video_dirs`, `video_transcode`.
+* a queue entry or now-playing track of a video has `format: "vid"`.
+
+Lyrion and Subsonic clients don't see the video library; they can still control a player
+that plays one.
+
+## Tested
+
+`crates/rms/tests/it/video.rs` plays generated clips to a sync group of a browser player
+and a Squeezebox: the library and its API, the two streams (fragmented MP4 with H.264 and
+AAC for the browser, FLAC for the Squeezebox), the synced start, a seek to a keyframe, a
+converted picture, and a video played by URL to a player without a screen.  The web player
+was run in Chromium against the server.  Not run on real hardware: a Chromecast's video
+playback uses the receiver's existing `video/*` path and the driver's existing clock, but
+how tightly a TV holds the picture to other rooms' sound is unmeasured.
+
+## Not done yet
+
+* Subtitles, choosing among audio tracks, surround sound (the first audio track, as stereo).
+* Remembering where a film was stopped.
+* Converting with the GPU (the visualiser's `h264_vaapi` path could be shared).
+* A Chromecast given by address is only known to have a screen once its receiver app has
+  run once; until then it gets the sound.
+* A visualiser TV that owns its group's visualiser stream changes to a video only when that
+  stream ends.

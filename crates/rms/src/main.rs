@@ -19,6 +19,7 @@ mod tagedit;
 mod ui;
 mod upload;
 mod util;
+mod video;
 mod viz;
 mod watch;
 mod web;
@@ -116,6 +117,7 @@ async fn main() -> anyhow::Result<()> {
     crate::util::spawn(display::run(server.clone()));
     crate::util::spawn(control::jive::run(server.clone()));
     watch::start(&server);
+    video::spawn_scan(&server);
     bridge::devices::start(&server);
 
     let shutdown = server.shutdown.clone();

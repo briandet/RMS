@@ -211,6 +211,15 @@ The script builds a release binary (the web UI is built in), installs it as
   A device found several ways (a WiiM is a Squeezebox player, a UPnP renderer and a
   Chromecast) is one player, by its IP address: a Squeezebox player wins, then Chromecast,
   then UPnP, then AirPlay.  The others come back when it disconnects.
+* **Video** (not in Lyrion): films and other video files have their own folders
+  (Settings → Library → Video folders), their own library and a **Videos** tab, apart from
+  the music.  A video plays through the same queue, players and sync groups as a track:
+  players with a screen show it (a **Chromecast** on a TV; a **web browser** with *Play in
+  this browser* on, in a corner of the page, over the whole window or full screen) and
+  every other player synced with them plays its sound, in step with the picture.  H.264 up
+  to 1080p is sent as it is; other pictures are converted while they play (ffmpeg, which
+  video needs installed).  Subtitles and resuming a film where it stopped are not there
+  yet.  How it works: [docs/video.md](docs/video.md).
 * **TV visualiser** (Chromecasts, not in Lyrion): with `pmviz` installed (see below), a
   Chromecast plays MilkDrop visuals drawn to the music by projectM, as video with the music
   in it, instead of audio alone.  A sync group's Chromecasts share one stream, drawn and
@@ -611,6 +620,7 @@ crates/rms/src/player/command.rs  typed player commands: the one implementation 
                    the LMS commands, the native API and the Subsonic jukebox
 crates/rms/src/api the native API (/api/v1) and its event stream
 crates/rms/src/subsonic  the Subsonic API (/rest)
+crates/rms/src/video     the video library and the streams of a video (docs/video.md)
 crates/rms/web     the web UI (plain HTML/JS/CSS, embedded into the binary)
 ```
 
