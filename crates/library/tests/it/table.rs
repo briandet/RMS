@@ -8,7 +8,9 @@ use rms_library::table::{TablePage, TableQuery};
 use rms_library::{Library, ScanMode};
 use serde_json::{json, Value};
 
-const NOW: i64 = 1_800_000_000;
+/// The clock the queries are given: far enough ahead of the real one that what the test
+/// adds is never "recent" by it.
+const NOW: i64 = 4_000_000_000;
 
 fn run(lib: &Library, q: &str, group: &str, cols: &[&str], sort: &[(&str, bool)]) -> TablePage {
     lib.table(
