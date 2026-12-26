@@ -968,6 +968,20 @@ async fn a_chromecast_with_a_screen_plays_a_video() {
     })
     .await;
 
+    // Paused and played again once the whole stream has been fetched (the clip is short):
+    // the device holds it, so it is unpaused, not loaded again (which for a copied
+    // picture would step back to a keyframe).  The next LOAD below is the music's.
+    command(http, &id, json!({"command": "pause"})).await;
+    dev.expect_type(NS_MEDIA, "PAUSE").await;
+    wait_player(http, &id, "paused", |p| p["mode"] == "pause").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    command(http, &id, json!({"command": "play"})).await;
+    let next = dev
+        .expect("PLAY", |v| v["type"] == "PLAY" || v["type"] == "LOAD")
+        .await;
+    assert_eq!(next["type"], "PLAY", "{next}");
+    wait_player(http, &id, "playing again", |p| p["mode"] == "play").await;
+
     // music after it: audio again, without subtitles, not shown as a video
     play(json!({"type": "track", "id": 2}), "add").await;
     dev.ctl.send(Ctl::Finish).unwrap();

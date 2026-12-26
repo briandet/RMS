@@ -535,3 +535,82 @@ async fn subtitles_and_going_on_where_a_video_was_stopped() {
     .unwrap();
     assert_eq!(code, 400);
 }
+
+/// The next `strm` that starts (`s`) or unpauses (`u`) the player.
+fn next_start_or_unpause(p: &mut FakePlayer) -> u8 {
+    loop {
+        let strm = p.expect(b"strm", Duration::from_secs(5));
+        if matches!(strm[0], b's' | b'u') {
+            return strm[0];
+        }
+    }
+}
+
+/// A paused player holds what it was sent: playing on unpauses it, also when the whole
+/// track has been sent (the last of a queue), rather than sending it again from where it
+/// was.  Only when the player was stopped while paused (a seek) is the stream started
+/// again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_player_is_unpaused_not_sent_the_track_again() {
+    need_ffmpeg!();
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    make_audio(&music.join("One.flac"), 1, &[("title", "One")]);
+    let server = start_server(&music);
+    let http = server.http;
+    for _ in 0..100 {
+        if get(http, "/api/v1/server").await["library"]["tracks"] == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut sb = tokio::task::block_in_place(|| {
+        let mut p = FakePlayer::connect(server.slim);
+        p.expect(b"audg", Duration::from_secs(5));
+        p
+    });
+    wait_player(http, MAC_S, "squeezebox", |p| p["connected"] == true).await;
+    command(
+        http,
+        MAC_S,
+        json!({"command": "enqueue", "item": {"type": "track", "id": 1}}),
+    )
+    .await;
+    // the whole track is fetched and decoded: nothing is left to stream
+    tokio::task::block_in_place(|| {
+        let strm = sb.expect_strm(b's', Duration::from_secs(5));
+        fetch_stream(http, &strm);
+        sb.stat(b"STMc", 0);
+        sb.stat(b"STMs", 0);
+        sb.stat(b"STMd", 500);
+    });
+    // (playing, no longer getting ready to)
+    wait_player(http, MAC_S, "playing", |p| {
+        p["mode"] == "play" && p["elapsed"].as_f64().is_some_and(|e| e >= 0.5)
+    })
+    .await;
+
+    command(http, MAC_S, json!({"command": "pause"})).await;
+    tokio::task::block_in_place(|| {
+        sb.expect_strm(b'p', Duration::from_secs(5));
+        sb.stat(b"STMp", 600);
+    });
+    wait_player(http, MAC_S, "paused", |p| p["mode"] == "pause").await;
+    command(http, MAC_S, json!({"command": "play"})).await;
+    let how = tokio::task::block_in_place(|| next_start_or_unpause(&mut sb));
+    assert_eq!(how as char, 'u', "unpaused, with what it holds");
+    tokio::task::block_in_place(|| sb.stat(b"STMr", 600));
+    wait_player(http, MAC_S, "playing again", |p| p["mode"] == "play").await;
+
+    // a seek while paused stops the player: playing on starts the stream there
+    command(http, MAC_S, json!({"command": "pause"})).await;
+    tokio::task::block_in_place(|| {
+        sb.expect_strm(b'p', Duration::from_secs(5));
+        sb.stat(b"STMp", 700);
+    });
+    wait_player(http, MAC_S, "paused again", |p| p["mode"] == "pause").await;
+    command(http, MAC_S, json!({"command": "seek", "position": 1.0})).await;
+    command(http, MAC_S, json!({"command": "play"})).await;
+    let how = tokio::task::block_in_place(|| next_start_or_unpause(&mut sb));
+    assert_eq!(how as char, 's', "started again at the new position");
+}

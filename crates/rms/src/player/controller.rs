@@ -283,6 +283,11 @@ pub struct Controller {
     next_track: Option<u64>,
     next_track_cb_id: u64,
     pub resume_time: Option<f64>,
+    /// The players were stopped while paused ([`Controller::pause_streaming`]: a seek, a
+    /// player joining, a remote stream's full buffer), so they no longer hold the audio:
+    /// resuming starts the stream again at `resume_time`.  Otherwise they hold it, and
+    /// resuming unpauses them, also when the stream has been sent to its end.
+    pub resume_by_jump: bool,
     fade_in: Option<f64>,
     fade_active: bool,
     consecutive_errors: usize,
@@ -322,6 +327,7 @@ impl Controller {
             next_track: None,
             next_track_cb_id: 0,
             resume_time: None,
+            resume_by_jump: false,
             fade_in: None,
             fade_active: false,
             consecutive_errors: 0,
@@ -516,7 +522,8 @@ impl Controller {
             }
             Pause => self.a_pause(),
             JumpOrResume => {
-                if let Some(t) = self.resume_time {
+                let jump = std::mem::take(&mut self.resume_by_jump);
+                if let Some(t) = self.resume_time.filter(|_| jump) {
                     self.fade_in = Some(FADEVOLUME);
                     self.a_jump_to_time(EvParams {
                         newtime: Some(t.to_string()),
@@ -755,6 +762,7 @@ impl Controller {
 
     fn a_pause(&mut self) {
         self.resume_time = Some(self.playing_song_elapsed());
+        self.resume_by_jump = false;
         self.set_playing_state(PlayingState::Paused);
         let me = self.me.clone();
         if let Some(server) = self.server() {
@@ -834,6 +842,7 @@ impl Controller {
         self.next_check_sync = start_at_base + 2.0;
         self.notify(&["playlist", "pause", "0"]);
         self.resume_time = None;
+        self.resume_by_jump = false;
         self.fade_in = None;
     }
 
@@ -1044,6 +1053,8 @@ impl Controller {
     }
 
     fn pause_streaming(&mut self) {
+        // (also when the stream has ended: a player that joins has none of it)
+        self.resume_by_jump = true;
         if self.streaming_state == StreamingState::Idle {
             return;
         }
