@@ -852,6 +852,136 @@ async fn a_chromecast_plays_the_queue() {
         .await;
 }
 
+/// A video on a Chromecast with a screen: the stream with the picture through Cast's media
+/// handling, shown by the receiver app as a video, with its subtitles; music before and
+/// after it plays as music does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chromecast_with_a_screen_plays_a_video() {
+    use crate::video::{bytes, make_video, patch_settings, patch_video, probe_stream, SUBTITLES};
+    need_ffmpeg!();
+    let dir = tempfile::tempdir().unwrap();
+    let videos = dir.path().join("videos");
+    make_video(&videos.join("Film.mkv"), "libx264", 8);
+    std::fs::write(videos.join("Film.en.srt"), SUBTITLES).unwrap();
+    std::fs::write(videos.join("Film.de.srt"), SUBTITLES).unwrap();
+    let music = dir.path().join("music");
+    let (server, mut dev, id) = one_cast(&music).await;
+    let http = server.http;
+    patch_settings(http, json!({"video_dirs": [videos.to_str().unwrap()]})).await;
+    let mut list = Value::Null;
+    for _ in 0..100 {
+        list = get(http, "/api/v1/videos").await;
+        if list["total"] == 1 && list["scanning"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let film = list["videos"][0]["id"].as_i64().expect("the video");
+    patch_video(http, film, json!({"subtitle": "f:en.srt"})).await;
+
+    // Music first.  The device was given by address, so only its receiver app says that
+    // it has a screen: until it has run, a video would play as its sound.
+    let play = |item: Value, mode: &'static str| {
+        let id = id.clone();
+        async move {
+            command(
+                http,
+                &id,
+                json!({"command": "enqueue", "item": item, "mode": mode}),
+            )
+            .await
+        }
+    };
+    play(json!({"type": "track", "id": 1}), "play").await;
+    let load = dev.expect_type(NS_MEDIA, "LOAD").await;
+    assert_eq!(load["media"]["contentType"], "audio/flac", "{load}");
+    wait_player(http, &id, "playing", |p| p["mode"] == "play").await;
+
+    // the video: fragmented MP4 with the picture, for Cast's own player, shown as a video
+    play(json!({"type": "video", "id": film}), "play").await;
+    let load = dev.expect_type(NS_MEDIA, "LOAD").await;
+    let url = format!("http://127.0.0.1:{http}/stream.mp3?player={id}");
+    assert_eq!(load["media"]["contentId"], url, "{load}");
+    assert_eq!(load["media"]["contentType"], "video/mp4", "{load}");
+    assert_eq!(load["media"]["metadata"]["title"], "Film");
+    let rms = &load["customData"]["rms"];
+    assert_eq!(rms["visualizer"], "video", "{load}");
+    assert_eq!(rms["film"], true, "{load}");
+    // its subtitles, for the receiver's video element: the chosen one marked
+    let base = format!("http://127.0.0.1:{http}/api/v1/videos/{film}/subtitles");
+    assert_eq!(
+        rms["subtitles"],
+        json!([
+            {"label": "German", "language": "de", "active": false,
+             "url": format!("{base}?track=f%3Ade.srt&offset=0.000")},
+            {"label": "English", "language": "en", "active": true,
+             "url": format!("{base}?track=f%3Aen.srt&offset=0.000")},
+        ]),
+        "{load}"
+    );
+    let (code, head, vtt) = bytes(
+        http,
+        &format!("/api/v1/videos/{film}/subtitles?track=f%3Aen.srt"),
+    )
+    .await;
+    assert_eq!(code, 200);
+    // (the receiver's page is on another origin)
+    assert!(head.to_lowercase().contains("text/vtt"), "{head}");
+    assert!(String::from_utf8_lossy(&vtt).contains("First line"));
+    let fetched = dev.expect("the stream", |v| v["fetched"].is_string()).await;
+    assert_eq!(fetched["mp4"], true, "{fetched}");
+    let path = fetched["path"].as_str().unwrap().to_string();
+    let (picture, sound, secs) = probe_stream(&std::fs::read(&path).unwrap());
+    let _ = std::fs::remove_file(&path);
+    assert_eq!((picture.as_str(), sound.as_str()), ("h264", "aac"));
+    assert!((7.5..8.5).contains(&secs), "{secs}");
+    let p = wait_player(http, &id, "the video", |p| {
+        p["mode"] == "play" && p["now_playing"]["title"] == "Film"
+    })
+    .await;
+    assert_eq!(p["now_playing"]["format"], "vid", "{p}");
+
+    // its position and a seek work as for a track; the subtitles follow the seek
+    dev.ctl.send(Ctl::At(1.5)).unwrap();
+    wait_player(http, &id, "the position", |p| {
+        p["elapsed"].as_f64().is_some_and(|e| e >= 1.5)
+    })
+    .await;
+    command(http, &id, json!({"command": "seek", "position": 5.0})).await;
+    let load = dev.expect_type(NS_MEDIA, "LOAD").await;
+    assert_eq!(load["media"]["contentType"], "video/mp4", "{load}");
+    let from = load["customData"]["rms"]["subtitles"][1]["url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("offset=")
+        .unwrap()
+        .1
+        .parse::<f64>()
+        .unwrap();
+    assert!(
+        (4.0..4.1).contains(&from),
+        "from the keyframe at 4 s: {load}"
+    );
+    dev.expect("the stream", |v| v["fetched"].is_string()).await;
+    wait_player(http, &id, "after the seek", |p| {
+        p["mode"] == "play" && p["elapsed"].as_f64().is_some_and(|e| e >= 4.0)
+    })
+    .await;
+
+    // music after it: audio again, without subtitles, not shown as a video
+    play(json!({"type": "track", "id": 2}), "add").await;
+    dev.ctl.send(Ctl::Finish).unwrap();
+    let load = dev.expect_type(NS_MEDIA, "LOAD").await;
+    assert_eq!(load["media"]["contentType"], "audio/flac", "{load}");
+    assert_eq!(load["media"]["metadata"]["title"], "Two");
+    assert_ne!(load["customData"]["rms"]["visualizer"], "video", "{load}");
+    assert_eq!(load["customData"]["rms"].get("subtitles"), None, "{load}");
+    wait_player(http, &id, "music again", |p| {
+        p["mode"] == "play" && p["now_playing"]["title"] == "Two"
+    })
+    .await;
+}
+
 /// The pmviz helper built in `tools/projectm-viz` (`build.sh`), if it is.
 fn pmviz() -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

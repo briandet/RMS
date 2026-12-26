@@ -120,7 +120,9 @@ are moved back by it (`subtitles::shift`), because a player's clock starts at 0 
 stream.  The list of tracks, their URLs and the one to show travel with the renderer's
 `load` (`subtitles`): the browser player gives the chosen one to its `<video>` as a
 `<track>`; the Chromecast driver passes them to RMS's receiver app (`customData`), which
-does the same with its video element.
+does the same with its video element.  Both lift the lines off the bottom edge: a TV crops
+it, and the web player's controls show there.  The receiver also takes its track card off
+a film once it has started (it comes back while paused).
 
 Changing the track while the video plays loads it again where it is (`video::reload`: a
 seek to the current position, for the whole group), so every screen changes and nothing
@@ -197,12 +199,23 @@ converted picture, and a video played by URL to a player without a screen; then 
 `load`, a change while playing) and going on where a video was stopped.  The web player was
 run in Chromium against the server, subtitles and resuming included.
 
+For Chromecasts, two halves stand in for a TV:
+
+* **The server's side**, against the tests' fake Cast device
+  (`chromecast_player.rs`, `a_chromecast_with_a_screen_plays_a_video`): a Chromecast whose
+  receiver says it has a screen gets the stream with the picture in a `LOAD` of
+  `video/mp4`, marked as a film, with its subtitles' URLs; a seek loads it again with the
+  subtitles moved; music before and after it loads as music.
+* **The receiver's side**, in Chromium: `receiver/?dev&video&src=<a stream>&subs=<WebVTT>`
+  puts a video through what a `LOAD` of one goes through.  Run against a server's stream
+  and subtitle track from another origin, as on a TV, it shows the picture and the cues.
+
 Not run on real hardware:
 
-* **Chromecast.**  Its video playback uses the receiver's existing `video/*` path and the
-  driver's existing clock, and its subtitles the same `<track>` the browser uses, but none
-  of it has been seen on a TV, and how tightly a TV holds the picture to other rooms' sound
-  is unmeasured.  Subtitles need the receiver app of this version (`receiver/`).
+* **Chromecast.**  What the two halves above can't say: whether a TV's decoder takes the
+  stream as it is made, whether Cast's player leaves the receiver's `<track>` alone, and
+  how tightly a TV holds the picture to other rooms' sound.  Subtitles need the receiver
+  app of this version (`receiver/`).
 * **GPU encoders.**  The ffmpeg options for NVENC, Quick Sync and VA-API are written from
   their documentation; the machine this was developed on has no GPU, so only the choice
   between them and the fall back to libx264 have run.

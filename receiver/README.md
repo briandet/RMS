@@ -110,5 +110,8 @@ python3 -m http.server -d receiver/build/site 8000
 Then open, for example,
 `http://localhost:8000/receiver/?dev&debug&src=/some.flac&title=Song&artist=Band&album=Album&art=/cover.jpg`.
 `dev` plays `src` without the Cast framework, and `debug` shows the frame rate and preset.
+With `&video` (and `&subs=<a WebVTT URL>`) `src` is shown as a video with its subtitles, the
+way a video from RMS is: for example a stream of a running server,
+`&video&src=http://server:9000/stream.mp3?player=<id>&subs=http://server:9000/api/v1/videos/1/subtitles?track=s0`.
 On a Chromecast, `chrome://inspect` can attach to the page once the device is registered
 for development in the Cast console.

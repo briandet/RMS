@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// A short video with sound: `codec` for the picture, a keyframe every two seconds.
-fn make_video(path: &Path, codec: &str, secs: u32) {
+pub(crate) fn make_video(path: &Path, codec: &str, secs: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let out = std::process::Command::new("ffmpeg")
         .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
@@ -27,7 +27,7 @@ fn make_video(path: &Path, codec: &str, secs: u32) {
     );
 }
 
-async fn patch_settings(http: u16, body: Value) -> Value {
+pub(crate) async fn patch_settings(http: u16, body: Value) -> Value {
     tokio::task::spawn_blocking(move || {
         let (code, text) = http_json(http, "PATCH", "/api/v1/settings", Some(&body.to_string()));
         assert_eq!(code, 200, "{body}: {text}");
@@ -37,7 +37,7 @@ async fn patch_settings(http: u16, body: Value) -> Value {
     .unwrap()
 }
 
-async fn bytes(http: u16, path: &str) -> (u16, String, Vec<u8>) {
+pub(crate) async fn bytes(http: u16, path: &str) -> (u16, String, Vec<u8>) {
     let path = path.to_string();
     tokio::task::spawn_blocking(move || http_bytes(http, &path))
         .await
@@ -60,7 +60,7 @@ fn mp4_boxes(data: &[u8]) -> Vec<String> {
 }
 
 /// What ffprobe says of a stream's bytes: (codec of the picture, of the sound, seconds).
-fn probe_stream(data: &[u8]) -> (String, String, f64) {
+pub(crate) fn probe_stream(data: &[u8]) -> (String, String, f64) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("stream.mp4");
     std::fs::write(&file, data).unwrap();
@@ -308,11 +308,11 @@ async fn a_player_without_a_screen_plays_a_videos_sound() {
     assert_eq!(queue["items"][0]["format"], "vid");
 }
 
-const SUBTITLES: &str = "1\n00:00:01,000 --> 00:00:03,000\nFirst line\n\n\
+pub(crate) const SUBTITLES: &str = "1\n00:00:01,000 --> 00:00:03,000\nFirst line\n\n\
                          2\n00:00:41,000 --> 00:00:43,000\nForty-one\n";
 
 /// `PATCH /api/v1/videos/{id}`: (status, body).
-async fn patch_video(http: u16, id: i64, body: Value) -> (u16, Value) {
+pub(crate) async fn patch_video(http: u16, id: i64, body: Value) -> (u16, Value) {
     tokio::task::spawn_blocking(move || {
         let path = format!("/api/v1/videos/{id}");
         let (code, text) = http_json(http, "PATCH", &path, Some(&body.to_string()));

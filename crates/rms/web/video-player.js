@@ -239,6 +239,14 @@ export function createVideoPlayer(options) {
     if (!t) return;
     const track = h('track', { kind: 'subtitles', label: t.label, srclang: t.language || null, src: absolute(t.url) });
     track.default = true;
+    // above the control bar, which shows over the bottom of the picture
+    track.addEventListener('load', () => {
+      for (const cue of track.track.cues || []) {
+        cue.snapToLines = false;
+        cue.line = 88;
+        cue.lineAlign = 'end';
+      }
+    });
     video.append(track);
     track.track.mode = 'showing';
   }

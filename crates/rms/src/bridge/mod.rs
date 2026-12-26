@@ -320,6 +320,9 @@ struct Playback {
     asked_next: bool,
     /// The next track is preloaded.
     next: bool,
+    /// Told to stop, and nothing loaded since: what the renderer still reports is of the
+    /// track that was stopped.
+    stopped: bool,
 }
 
 impl Playback {
@@ -578,7 +581,10 @@ async fn on_frame(
                     Vec::new()
                 }
                 StrmCommand::Stop => {
-                    *pb = Playback::default();
+                    *pb = Playback {
+                        stopped: true,
+                        ..Default::default()
+                    };
                     let _ = to.send(ToRenderer::Stop).await;
                     vec![*b"STMf"]
                 }
@@ -604,6 +610,12 @@ async fn on_frame(
 
 /// The status events a renderer report calls for.
 fn on_renderer(pb: &mut Playback, msg: FromRenderer) -> Vec<[u8; 4]> {
+    // A report of the track that was just stopped, on its way when the stop was sent.
+    // Taken as news, it would make the next track told to play look like the one after a
+    // playing track (a preload), which nothing would then start.
+    if pb.stopped && !matches!(msg, FromRenderer::Clock { .. }) {
+        return Vec::new();
+    }
     match msg {
         FromRenderer::Ready => vec![*b"STMl"],
         FromRenderer::Started => {
@@ -804,6 +816,25 @@ mod tests {
         let t = 0.5 + 0.75 * 40.0 + 10.0;
         let est = c.report(last - 1.0, true, at(t), at(t));
         assert!((last - 1.0..last).contains(&est), "{est}");
+    }
+
+    #[test]
+    fn reports_of_a_stopped_track_are_not_news() {
+        // stopped, with the old track's reports still on their way
+        let mut pb = Playback {
+            stopped: true,
+            ..Default::default()
+        };
+        assert!(on_renderer(&mut pb, FromRenderer::Started).is_empty());
+        let late = FromRenderer::Progress {
+            elapsed: 1.9,
+            duration: Some(2.0),
+            jiffies: None,
+        };
+        assert!(on_renderer(&mut pb, late).is_empty());
+        assert!(on_renderer(&mut pb, FromRenderer::Ended).is_empty());
+        // so the next track told to play is loaded, not taken for the one after
+        assert!(!pb.playing && !pb.asked_next);
     }
 
     #[test]

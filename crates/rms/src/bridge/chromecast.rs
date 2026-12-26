@@ -1542,7 +1542,8 @@ impl Cast {
                     json!({
                         "label": t.label,
                         "language": t.language,
-                        "url": format!("{}{}", self.io.base_url, t.url),
+                        // (server-relative, without the leading slash)
+                        "url": format!("{}/{}", self.io.base_url, t.url),
                         "active": subs.active.as_deref() == Some(t.id.as_str()),
                     })
                 })
@@ -1914,7 +1915,10 @@ impl Cast {
     /// A video's stream with the picture, for Cast's media handling.
     fn video_item(&self, url: &str, autoplay: bool, subtitles: Option<Subtitles>) -> Item {
         let mut item = self.item(url, VIDEO, None, autoplay);
-        item.custom = Some(self.custom("video"));
+        // (a film, not the visualiser's video: the receiver keeps the track off it)
+        let mut custom = self.custom("video");
+        custom["rms"]["film"] = json!(true);
+        item.custom = Some(custom);
         item.subtitles = subtitles;
         item
     }
