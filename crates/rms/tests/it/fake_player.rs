@@ -963,6 +963,17 @@ fn native_api_pushes_player_state() {
     let q: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(q["offset"], 1);
     assert_eq!(q["items"].as_array().unwrap().len(), 1);
+    // from an offset on, with no limit: the rest of it
+    let (code, body) = http_json(
+        server.http,
+        "GET",
+        &format!("/api/v1/players/{MAC_S}/queue?offset=1"),
+        None,
+    );
+    assert_eq!(code, 200);
+    let q: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(q["offset"], 1);
+    assert_eq!(q["items"].as_array().unwrap().len(), 2);
 
     // errors
     assert_eq!(
