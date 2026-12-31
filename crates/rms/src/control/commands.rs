@@ -1139,6 +1139,12 @@ pub async fn playlistcontrol(server: Arc<Server>, mut r: Request) -> Request {
         return r;
     }
     let mut f = rms_library::TrackFilter::default();
+    // A selector that is given and cannot be read (`track_id:x`), or names a playlist that
+    // there is none of, finds nothing.  Dropped, it would leave the filter as it was, and a
+    // filter with nothing in it is every track of the library.
+    let mut nothing = ["playlist_id", "artist_id", "year", "year_id"]
+        .iter()
+        .any(|k| r.param(k).is_some() && r.param_i64(k).is_none());
     if let Some(name) = r.param("playlist_name") {
         let lib = server.library.clone();
         let name = name.to_string();
@@ -1166,6 +1172,7 @@ pub async fn playlistcontrol(server: Arc<Server>, mut r: Request) -> Request {
     if let Some(id) = r.param_i64("playlist_id") {
         f.playlist_id = Some(id);
     }
+    nothing |= r.param("playlist_name").is_some() && f.playlist_id.is_none();
     if let Some(ids) = r.param("track_id") {
         let ids: Vec<i64> = ids
             .split(',')
@@ -1190,6 +1197,7 @@ pub async fn playlistcontrol(server: Arc<Server>, mut r: Request) -> Request {
             r.set_done();
             return r;
         }
+        nothing |= local.is_empty();
         f.track_ids = local;
     }
     f.album_id = r.param("album_id").map(str::to_string);
@@ -1199,11 +1207,15 @@ pub async fn playlistcontrol(server: Arc<Server>, mut r: Request) -> Request {
     f.role_id = r.param("role_id").map(str::to_string);
     f.sort = r.param("sort").map(str::to_string);
     let lib = server.library.clone();
-    let tracks = crate::util::spawn_blocking(move || lib.tracks_for(&f))
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
+    let tracks = if nothing {
+        Vec::new()
+    } else {
+        crate::util::spawn_blocking(move || lib.tracks_for(&f))
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or_default()
+    };
     let n = tracks.len();
     if n > 0 {
         let entries: Vec<Entry> = tracks.iter().map(|t| server.entry_for_track(t)).collect();

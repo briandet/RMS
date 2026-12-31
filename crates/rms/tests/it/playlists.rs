@@ -284,3 +284,59 @@ fn playlists_are_made_and_changed() {
         404
     );
 }
+
+/// A selector that cannot be read, or the name of a playlist that there is none of, finds no
+/// tracks. Dropped, it left a filter with nothing in it, and that is every track of the
+/// library: `playlistcontrol cmd:add track_id:x` queued them all.
+#[test]
+fn a_selector_that_cannot_be_read_queues_nothing() {
+    need_ffmpeg!();
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    for (i, t) in ["One", "Two"].iter().enumerate() {
+        tone(
+            &music.join(format!("A/{}.flac", i + 1)),
+            300 + 100 * i as u32,
+            &[("title", t), ("artist", "Artist A"), ("album", "Album A")],
+        );
+    }
+    let server = start_server(&music);
+    for _ in 0..100 {
+        let (_, v) = call(server.http, "GET", "/api/v1/server", None);
+        if v["library"]["tracks"] == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut p = FakePlayer::connect(server.slim);
+    p.expect(b"audg", Duration::from_secs(5));
+    // what the command says it added, and what the queue holds after it
+    let add = |selector: &str| {
+        cli(server.cli, &format!("{MAC_S} playlist clear"));
+        let said = cli(
+            server.cli,
+            &format!("{MAC_S} playlistcontrol cmd:add {selector}"),
+        );
+        let queued = cli(server.cli, &format!("{MAC_S} playlist tracks ?"));
+        (
+            field(&said, "count").unwrap_or_default(),
+            queued.last().cloned().unwrap_or_default(),
+        )
+    };
+    assert_eq!(add("track_id:1"), ("1".to_string(), "1".to_string()));
+    assert_eq!(add("album_id:1"), ("2".to_string(), "2".to_string()));
+    for selector in [
+        "track_id:x",
+        "artist_id:x",
+        "year:x",
+        "year_id:x",
+        "playlist_id:x",
+        "playlist_name:Nope",
+    ] {
+        assert_eq!(
+            add(selector),
+            ("0".to_string(), "0".to_string()),
+            "{selector}"
+        );
+    }
+}
