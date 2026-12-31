@@ -702,10 +702,13 @@ fn aiff_layout(path: &Path) -> Option<(u64, u64, u32, u32)> {
         if &ch[0..4] == b"COMM" {
             let mut c = vec![0u8; size.min(64) as usize];
             f.read_exact(&mut c).ok()?;
-            channels = u16::from_be_bytes([c[0], c[1]]) as u32;
-            bits = u16::from_be_bytes([c[6], c[7]]) as u32;
-            if aifc && c.len() >= 22 && &c[18..22] == b"sowt" {
-                endian = 0;
+            // a COMM chunk too short to hold these says nothing
+            if c.len() >= 8 {
+                channels = u16::from_be_bytes([c[0], c[1]]) as u32;
+                bits = u16::from_be_bytes([c[6], c[7]]) as u32;
+                if aifc && c.len() >= 22 && &c[18..22] == b"sowt" {
+                    endian = 0;
+                }
             }
         } else if &ch[0..4] == b"SSND" {
             let mut s = [0u8; 8];
@@ -1295,16 +1298,20 @@ fn read_dff_info(path: &Path) -> Option<AudioInfo> {
             let mut p = vec![0u8; size.min(4096) as usize];
             f.read_exact(&mut p).ok()?;
             let mut q = 4usize;
-            while q + 12 <= p.len() {
+            while q.saturating_add(12) <= p.len() {
                 let sid = &p[q..q + 4];
                 let ssz = u64::from_be_bytes(p[q + 4..q + 12].try_into().ok()?) as usize;
-                let body = &p[(q + 12).min(p.len())..(q + 12 + ssz).min(p.len())];
+                // a property that says it is longer than can be counted ends the list
+                let Some(end) = (q + 12).checked_add(ssz) else {
+                    break;
+                };
+                let body = &p[q + 12..end.min(p.len())];
                 if sid == b"FS  " && body.len() >= 4 {
                     info.samplerate = Some(u32::from_be_bytes(body[0..4].try_into().ok()?));
                 } else if sid == b"CHNL" && body.len() >= 2 {
                     info.channels = Some(u16::from_be_bytes(body[0..2].try_into().ok()?) as u32);
                 }
-                q += 12 + ssz + (ssz & 1);
+                q = end.saturating_add(ssz & 1);
             }
         } else if id == b"DSD " {
             info.offset = Some(pos + 12);
@@ -1316,7 +1323,16 @@ fn read_dff_info(path: &Path) -> Option<AudioInfo> {
                 }
             }
         }
-        pos += 12 + size + (size & 1);
+        // a size that takes the position past what a u64 counts would bring it round to
+        // where it was: the same chunk again, for ever
+        let Some(next) = pos
+            .checked_add(12)
+            .and_then(|p| p.checked_add(size))
+            .and_then(|p| p.checked_add(size & 1))
+        else {
+            break;
+        };
+        pos = next;
     }
     Some(info)
 }

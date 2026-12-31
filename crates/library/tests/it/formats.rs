@@ -188,3 +188,53 @@ fn bench_scan() {
     let _ = lib.totals();
     eprintln!("totals: {:?}", t.elapsed());
 }
+
+/// A file that lies about the sizes of its chunks has no audio to speak of, and that is all:
+/// reading its tags neither panics nor goes round for ever.
+#[test]
+fn files_that_lie_about_their_sizes() {
+    use rms_library::tags::read_tags;
+    let dir = tempfile::tempdir().unwrap();
+    let chunk = |id: &[u8; 4], body: &[u8]| {
+        let mut c = id.to_vec();
+        c.extend((body.len() as u32).to_be_bytes());
+        c.extend(body);
+        c
+    };
+
+    // AIFF: after the COMM chunk that describes the sound, a second one of four bytes
+    let comm = [
+        0, 2, 0, 0, 0, 4, 0, 16, 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut body = b"AIFF".to_vec();
+    body.extend(chunk(b"COMM", &comm));
+    body.extend(chunk(b"COMM", &[0, 2, 0, 0]));
+    body.extend(chunk(b"SSND", &[0; 24]));
+    let aiff = dir.path().join("two-comm.aiff");
+    std::fs::write(&aiff, chunk(b"FORM", &body)).unwrap();
+    let _ = read_tags(&aiff, &Default::default());
+
+    // DFF: a chunk whose size, added to where it is, comes round to where it is
+    let dff_chunk = |id: &[u8; 4], size: u64, body: &[u8]| {
+        let mut c = id.to_vec();
+        c.extend(size.to_be_bytes());
+        c.extend(body);
+        c
+    };
+    let mut dff = dff_chunk(b"FRM8", 64, b"DSD ");
+    dff.extend(dff_chunk(b"JUNK", u64::MAX - 11, &[0; 16]));
+    let path = dir.path().join("round.dff");
+    std::fs::write(&path, &dff).unwrap();
+    let _ = read_tags(&path, &Default::default());
+
+    // DFF: the same lie from a property inside the PROP chunk, and one just short of it
+    for size in [u64::MAX - 11, u64::MAX - 21] {
+        let mut prop = b"SND ".to_vec();
+        prop.extend(dff_chunk(b"FS  ", size, &[0; 16]));
+        let mut dff = dff_chunk(b"FRM8", 64, b"DSD ");
+        dff.extend(dff_chunk(b"PROP", prop.len() as u64, &prop));
+        let path = dir.path().join("prop.dff");
+        std::fs::write(&path, &dff).unwrap();
+        let _ = read_tags(&path, &Default::default());
+    }
+}
