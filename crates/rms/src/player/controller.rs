@@ -1431,6 +1431,15 @@ impl Controller {
                     None => c.next_track_error(id, index, "PROBLEM_CONNECTING"),
                 }
             });
+        } else if self.consecutive_errors > 0 {
+            // The track after one that failed is ready from the runtime, like a remote
+            // track, and not from inside the failure: tried one inside the other, a queue
+            // of tracks that cannot be opened is as deep as it is long, and the stack is not.
+            let me = self.me.clone();
+            crate::util::spawn(async move {
+                let Some(c) = me.upgrade() else { return };
+                c.lock().next_track_ready(id, song_id);
+            });
         } else {
             self.next_track_ready(id, song_id);
         }
