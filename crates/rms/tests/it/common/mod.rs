@@ -41,18 +41,28 @@ pub fn start_server(music: &Path) -> Server {
 
 /// A server started with more arguments.
 pub fn start_server_with(music: &Path, args: &[&str]) -> Server {
+    start_server_with_prefs(music, args, "")
+}
+
+/// A server started with more arguments, and with preferences it finds set (`prefs`: lines
+/// of `server.prefs`).
+pub fn start_server_with_prefs(music: &Path, args: &[&str], prefs: &str) -> Server {
     // A port from `free_port` can be taken by another test's server before this one binds
     // it; then rms exits and we try again on other ports.
     for _ in 0..5 {
-        if let Some(server) = try_start_server(music, args) {
+        if let Some(server) = try_start_server(music, args, prefs) {
             return server;
         }
     }
     panic!("server did not start");
 }
 
-fn try_start_server(music: &Path, args: &[&str]) -> Option<Server> {
+fn try_start_server(music: &Path, args: &[&str], prefs: &str) -> Option<Server> {
     let dir = tempfile::tempdir().unwrap();
+    if !prefs.is_empty() {
+        std::fs::create_dir_all(dir.path().join("prefs")).unwrap();
+        std::fs::write(dir.path().join("prefs/server.prefs"), prefs).unwrap();
+    }
     let (http, cli, slim) = (free_port(), free_port(), free_port());
     let log = std::env::var("RMS_TEST_LOG").ok();
     let mut child = Command::new(env!("CARGO_BIN_EXE_rms"))
