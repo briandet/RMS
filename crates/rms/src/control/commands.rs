@@ -747,12 +747,6 @@ pub async fn expand_item(server: &Arc<Server>, item: &str) -> Vec<Entry> {
     }
     if let Some(path) = crate::util::path_from_file_url(&url) {
         if path.is_dir() {
-            let lib_tracks = server.library.tracks_for(&rms_library::TrackFilter {
-                folder_id: None,
-                search: None,
-                ..Default::default()
-            });
-            let _ = lib_tracks;
             let mut files: Vec<std::path::PathBuf> = walkdir::WalkDir::new(&path)
                 .follow_links(true)
                 .sort_by_file_name()
