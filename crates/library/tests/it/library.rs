@@ -980,6 +980,50 @@ fn a_folder_rescan_sees_what_changed_below_it() {
     assert_eq!(still.map(|t| t.id), other.map(|t| t.id));
 }
 
+/// A folder is not the start of its name: "Artist A" is not where the tracks of "Artist A2"
+/// are. Asked after a restart each time, because the scanner's list of what is on disk
+/// lives with its connection, and a list left by an earlier scan hides the difference.
+#[test]
+fn a_scan_leaves_the_folder_with_the_longer_name_alone() {
+    need_ffmpeg!();
+    let f = common::build();
+    let longer = f.media.join("Artist A2/Album Three/01 - Song Three.flac");
+    common::make_audio(
+        &longer,
+        1.0,
+        &[
+            ("title", "Song Three"),
+            ("artist", "Artist A2"),
+            ("album", "Album Three"),
+        ],
+        None,
+    );
+    f.lib.scan(ScanMode::Full).unwrap();
+    let before = f.lib.totals().songs;
+    let url = rms_library::url::file_url_from_path(&longer);
+    let id = f.lib.track_by_url(&url).map(|t| t.id);
+    assert!(id.is_some());
+    let mut cfg = f.lib.config();
+    drop(f.lib);
+    let db = f.dir.path().join("library.db");
+    let cache = f.dir.path().join("cache");
+    // one folder rescanned, which is what the folder watcher asks for
+    let lib = Library::open(&db, &cache).unwrap();
+    lib.set_config(cfg.clone());
+    lib.scan(ScanMode::Dir(f.media.join("Artist A"))).unwrap();
+    assert_eq!(lib.totals().songs, before);
+    assert_eq!(lib.track_by_url(&url).map(|t| t.id), id);
+    // the two as music folders of their own: a full scan that has nothing to do
+    cfg.media_dirs = vec![f.media.join("Artist A"), f.media.join("Artist A2")];
+    lib.set_config(cfg.clone());
+    lib.scan(ScanMode::Full).unwrap();
+    drop(lib);
+    let lib = Library::open(&db, &cache).unwrap();
+    lib.set_config(cfg);
+    let s = lib.scan(ScanMode::Full).unwrap();
+    assert_eq!((s.deleted, s.new), (0, 0));
+}
+
 fn titles_found(lib: &Library, search: &str) -> Vec<String> {
     let r = run(lib, LibQueryName::Titles, 0, 100, &[("search", search)]);
     let mut v: Vec<String> = lp(&r, "titles_loop")

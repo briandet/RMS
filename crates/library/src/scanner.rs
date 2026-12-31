@@ -521,7 +521,7 @@ impl<'a> Scanner<'a> {
         if recursive {
             self.conn.execute(
                 "DELETE FROM scanned WHERE url = ? OR url LIKE ? ESCAPE '\\'",
-                params![base, format!("{}/%", like_escape(base))],
+                params![base, like_below(base)],
             )?;
         } else {
             for f in found {
@@ -551,7 +551,7 @@ impl<'a> Scanner<'a> {
         recursive: bool,
         playlists: bool,
     ) -> anyhow::Result<()> {
-        let like = format!("{}%", like_escape(base));
+        let like = like_below(base);
         let max_id: i64 =
             self.conn
                 .query_row("SELECT COALESCE(MAX(id), 0) FROM files", [], |r| r.get(0))?;
@@ -2506,6 +2506,14 @@ pub fn like_escape(s: &str) -> String {
     out
 }
 
+/// The LIKE pattern for what is below the folder `base`, and for nothing beside it: the
+/// tracks of ".../CD10" are not below ".../CD1".
+fn like_below(base: &str) -> String {
+    // only the top folder's URL ends in a slash already
+    let slash = if base.ends_with('/') { "" } else { "/" };
+    format!("{}{}%", like_escape(base), slash)
+}
+
 /// `generateImageId`
 pub fn image_id(u: &str, mtime: i64, size: i64) -> Option<String> {
     if mtime == 0 || size == 0 {
@@ -2593,5 +2601,20 @@ pub fn various_artists_id(
             )?;
             Ok(c.last_insert_rowid())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_below_a_folder() {
+        assert_eq!(
+            like_below("file:///music/Abbey%20Road"),
+            "file:///music/Abbey\\%20Road/%"
+        );
+        // the top folder
+        assert_eq!(like_below("file:///"), "file:///%");
     }
 }
