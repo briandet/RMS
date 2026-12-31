@@ -166,6 +166,8 @@ pub fn announce(
             let _ = run(server, m, PlayerCommand::Volume(Change::To(v)));
         }
     }
+    // (from here on, a track that starts is the clip)
+    let since = crate::util::now();
     let queued = run(
         server,
         p,
@@ -190,7 +192,7 @@ pub fn announce(
 
     let (server, p) = (server.clone(), p.clone());
     crate::util::spawn(async move {
-        watch(&server, &p, &url, &saved).await;
+        watch(&server, &p, &url, &saved, since).await;
         finish(&key, &path);
     });
     Ok(())
@@ -202,7 +204,7 @@ fn finish(key: &str, path: &PathBuf) {
 }
 
 /// Wait for the clip to end, then restore — unless the queue was changed meanwhile.
-async fn watch(server: &Arc<Server>, p: &Arc<Player>, url: &str, saved: &Saved) {
+async fn watch(server: &Arc<Server>, p: &Arc<Player>, url: &str, saved: &Saved, since: f64) {
     let began = Instant::now();
     let mut started: Option<Instant> = None;
     loop {
@@ -211,10 +213,12 @@ async fn watch(server: &Arc<Server>, p: &Arc<Player>, url: &str, saved: &Saved) 
             let cc = p.controller();
             let c = cc.lock();
             let ours = c.playlist.len() == 1 && c.playlist.entries[0].url == url;
+            // Playing now, or started since the clip was queued: a short clip can start
+            // and end between two looks, and then it would never have been seen to start.
             (
                 ours,
                 c.is_stopped(),
-                c.is_playing(false),
+                c.is_playing(false) || c.track_start_time >= since,
                 c.playing_song_duration(),
             )
         };
@@ -252,6 +256,13 @@ async fn watch(server: &Arc<Server>, p: &Arc<Player>, url: &str, saved: &Saved) 
 
 /// Put back the queue, the track and position, power and volume.
 fn restore(server: &Arc<Server>, p: &Arc<Player>, saved: &Saved) {
+    // The volumes first, as they were set before the clip: what played before does not come
+    // back at the announcement's volume, not for a moment.
+    for (m, _, volume) in &saved.members {
+        if m.volume() != *volume {
+            let _ = run(server, m, PlayerCommand::Volume(Change::To(*volume)));
+        }
+    }
     let cc = p.controller();
     {
         let mut c = cc.lock();
@@ -273,10 +284,7 @@ fn restore(server: &Arc<Server>, p: &Arc<Player>, saved: &Saved) {
     server
         .notifier
         .notify(Some(p.id), &["playlist", "jump", &saved.index.to_string()]);
-    for (m, power, volume) in &saved.members {
-        if m.volume() != *volume {
-            let _ = run(server, m, PlayerCommand::Volume(Change::To(*volume)));
-        }
+    for (m, power, _) in &saved.members {
         if !*power && m.power() {
             let _ = run(
                 server,

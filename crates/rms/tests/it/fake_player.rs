@@ -1181,6 +1181,7 @@ fn announcement_interrupts_and_resumes() {
     fetch_stream(server.http, &strm);
     p.stat(b"STMc", 0);
     p.stat(b"STMs", 0);
+    let reported = Instant::now();
     p.stat(b"STMt", 2500);
     cli(server.cli, &format!("{} mixer volume 25", MAC_S));
     cli(server.cli, &format!("{} playlist repeat 2", MAC_S));
@@ -1205,6 +1206,8 @@ fn announcement_interrupts_and_resumes() {
         &make_wav(),
     );
     assert_eq!(code, 202, "{body}");
+    // (how long track 2 went on playing after the player said 2.5 s)
+    let played_on = reported.elapsed();
     let st = cli(server.cli, &format!("{} status - 1 tags:u", MAC_S));
     assert_eq!(
         field(&st, "playlist_tracks").as_deref(),
@@ -1223,13 +1226,25 @@ fn announcement_interrupts_and_resumes() {
     play_out(&server, &mut p);
 
     // back: the album, track 2 from about where it was, volume and repeat as they were
-    // (resumed at a position, so transcoded for the seek)
+    // (resumed at a position, so transcoded for the seek); the player says it plays it
     p.expect_strm(b's', Duration::from_secs(5));
+    let back = Instant::now();
+    p.stat(b"STMc", 0);
+    p.stat(b"STMs", 0);
+    // From where it was: the 2.5 s the player had said, and the time the track played on
+    // before the clip and has played since it is back.  Both are measured here, wider than
+    // the server can have counted them: a slow machine is not a wrong position.  (Waited
+    // for, as the album is: the server may not have read the player's report yet.)
     let deadline = Instant::now() + Duration::from_secs(5);
-    let st = loop {
+    let (st, at, most) = loop {
         let st = cli(server.cli, &format!("{} status - 1 tags:u", MAC_S));
-        if field(&st, "playlist_tracks").as_deref() == Some("3") || Instant::now() > deadline {
-            break st;
+        let at: f64 = field(&st, "time")
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0.0);
+        let most = 2.5 + played_on.as_secs_f64() + back.elapsed().as_secs_f64() + 0.25;
+        let album = field(&st, "playlist_tracks").as_deref() == Some("3");
+        if (album && (2.5..most).contains(&at)) || Instant::now() > deadline {
+            break (st, at, most);
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -1242,10 +1257,10 @@ fn announcement_interrupts_and_resumes() {
     assert_eq!(field(&st, "mode").as_deref(), Some("play"));
     assert_eq!(field(&st, "mixer volume").as_deref(), Some("25"));
     assert_eq!(field(&st, "playlist repeat").as_deref(), Some("2"));
-    let at: f64 = field(&st, "time")
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(0.0);
-    assert!((2.0..4.0).contains(&at), "resumed near 2.5 s, not {at}");
+    assert!(
+        (2.5..most).contains(&at),
+        "resumed at {at}, not between 2.5 s and {most}"
+    );
     // the clip is gone from the data dir (right after the restore)
     let left = || {
         std::fs::read_dir(server._dir.path().join("announce"))
