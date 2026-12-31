@@ -88,7 +88,10 @@ const SB3: &str = "00:04:20:12:34:56";
 
 fn fixture() -> Fixture {
     let music = make_library();
-    let server = start_server(music.path());
+    // no analysis in the background: what it has found by the time a client asks (ReplayGain,
+    // which songs sound alike) depends on how fast the machine is
+    let server =
+        start_server_with_prefs(music.path(), &["--https-port", "0"], "sonicAnalysis: 0\n");
     // wait for the startup scan
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -286,6 +289,8 @@ const VOLATILE: &[&str] = &[
     "modificationTime",
     "info total duration",
     "httpport",
+    // a file's size is up to the ffmpeg that made it
+    "size",
 ];
 
 /// Keys holding cover ids (derived from file times).
@@ -1218,7 +1223,13 @@ fn subsonic() {
     call("artist", "getArtist?id=ar-2");
     call("album", "getAlbum?id=al-1");
     call("compilation", "getAlbum?id=al-3");
-    call("song", "getSong?id=tr-3");
+    let song = call("song", "getSong?id=tr-3")["song"].take();
+    // (the golden file doesn't tell sizes: ffmpeg decides them)
+    let file = f.music.path().join(song["path"].as_str().unwrap());
+    assert_eq!(
+        song["size"].as_u64(),
+        Some(std::fs::metadata(file).unwrap().len())
+    );
     call("unknown song", "getSong?id=tr-999");
     call("missing id", "getSong");
     call("genres", "getGenres");
@@ -1307,7 +1318,8 @@ fn subsonic() {
     let (code, xml) = http_json(http, "GET", "/rest/getAlbum.view?id=al-1&u=x&p=y", None);
     assert_eq!(code, 200);
     let volatile =
-        regex::Regex::new(r#"(created|played|changed|starred|serverVersion)="[^"]*""#).unwrap();
+        regex::Regex::new(r#"(created|played|changed|starred|serverVersion|size)="[^"]*""#)
+            .unwrap();
     let xml = volatile.replace_all(&xml, r#"$1="<volatile>""#);
     out.borrow_mut().insert(
         "xml: getAlbum".into(),
