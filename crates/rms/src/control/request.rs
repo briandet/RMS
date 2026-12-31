@@ -282,7 +282,14 @@ pub fn normalize(from: Option<i64>, quantity: Option<i64>, count: usize) -> (boo
         return (false, 0, 0);
     }
     let start = from.max(0);
-    let end = (start + quantity - 1).min(count - 1);
+    let end = start
+        .saturating_add(quantity)
+        .saturating_sub(1)
+        .min(count - 1);
+    // a quantity below zero ends before it starts: no items, as Perl's `[0..-2]` is none
+    if end < start {
+        return (false, 0, 0);
+    }
     (true, start as usize, end as usize)
 }
 
@@ -297,6 +304,15 @@ mod tests {
         assert_eq!(normalize(Some(0), Some(0), 3), (false, 0, 0));
         assert_eq!(normalize(Some(1), None, 3), (true, 1, 2));
         assert_eq!(normalize(Some(-2), Some(2), 3), (true, 0, 1));
+    }
+
+    #[test]
+    fn a_quantity_that_makes_no_page() {
+        // `players 0 -1`: the page would end before it starts
+        assert_eq!(normalize(Some(0), Some(-1), 1), (false, 0, 0));
+        assert_eq!(normalize(Some(1), Some(-5), 3), (false, 0, 0));
+        // more than can be counted: the rest of the list
+        assert_eq!(normalize(Some(1), Some(i64::MAX), 3), (true, 1, 2));
     }
 
     #[test]
