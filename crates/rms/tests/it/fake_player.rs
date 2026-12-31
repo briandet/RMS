@@ -176,6 +176,86 @@ fn a_next_track_that_cannot_be_opened_is_skipped() {
     assert_eq!(field(&st, "playlist_cur_index").as_deref(), Some("2"));
 }
 
+/// A long run of tracks that cannot be opened (a share that is not mounted, here deleted
+/// files) is skipped like a short one, and the first track that opens is played. The tracks
+/// are tried one after the other: tried one inside the other, a few hundred of them were
+/// more than the stack holds, and the server was gone.
+#[test]
+fn a_long_run_of_tracks_that_cannot_be_opened_is_skipped() {
+    const TRACKS: usize = 600;
+    let music = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = (0..TRACKS)
+        .map(|i| {
+            let p = music.path().join(format!("{:04} track.mp3", i + 1));
+            let mut data = b"ID3\x03\x00\x00\x00\x00\x00\x00".to_vec();
+            data.extend(format!("{i:06}").bytes().cycle().take(2_000));
+            std::fs::write(&p, data).unwrap();
+            p
+        })
+        .collect();
+    let server = start_server(music.path());
+    let mut p = FakePlayer::connect(server.slim);
+    p.expect(b"setd", Duration::from_secs(5));
+    p.expect(b"audg", Duration::from_secs(5));
+    p.send(b"SETD", b"\0Kitchen\0");
+
+    let dir = music.path().to_str().unwrap();
+    cli(
+        server.cli,
+        &format!("{} playlist add {}", MAC_S, dir.replace(' ', "%20")),
+    );
+    let queued = cli(server.cli, &format!("{} playlist tracks ?", MAC_S));
+    assert_eq!(queued.last().map(String::as_str), Some("600"));
+
+    // all but the last one disappear, then play
+    for f in &files[..TRACKS - 1] {
+        std::fs::remove_file(f).unwrap();
+    }
+    cli(server.cli, &format!("{} play", MAC_S));
+    let strm = p.expect_strm(b's', Duration::from_secs(20));
+    assert_eq!(
+        fetch_stream(server.http, &strm),
+        std::fs::read(&files[TRACKS - 1]).unwrap()
+    );
+    let st = cli(server.cli, &format!("{} status - 1", MAC_S));
+    assert_eq!(field(&st, "playlist_cur_index").as_deref(), Some("599"));
+
+    // with nothing left to open, every track is tried once and that is all: the player is
+    // stopped, and the server still answers
+    cli(server.cli, &format!("{} stop", MAC_S));
+    std::fs::remove_file(&files[TRACKS - 1]).unwrap();
+    let listener = TcpStream::connect(("127.0.0.1", server.cli)).unwrap();
+    listener
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    (&listener).write_all(b"listen 1\n").unwrap();
+    let mut heard = BufReader::new(listener.try_clone().unwrap());
+    let mut line = String::new();
+    heard.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "listen 1");
+    line.clear();
+    cli(server.cli, &format!("{} playlist index 0", MAC_S));
+    let mut failed = 0;
+    while failed < TRACKS && heard.read_line(&mut line).is_ok_and(|n| n > 0) {
+        failed += usize::from(line.contains("playlist cant_open"));
+        line.clear();
+    }
+    assert_eq!(failed, TRACKS);
+    listener
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    while heard.read_line(&mut line).is_ok_and(|n| n > 0) {
+        assert!(!line.contains("playlist cant_open"), "tried again: {line}");
+        line.clear();
+    }
+    assert_eq!(
+        cli(server.cli, &format!("{} mode ?", MAC_S))
+            .last()
+            .map(String::as_str),
+        Some("stop")
+    );
+}
+
 /// A next track that opens but sends no audio at all (a Spotify track that librespot cannot
 /// load, here an empty file) is skipped too, after the player has been told to stream it.
 #[test]
