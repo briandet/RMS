@@ -149,7 +149,9 @@ pub fn queue(server: &Server, id: &str, offset: usize, limit: usize) -> Option<Q
     let index = (length > 0).then(|| c.playing_song_index());
     let version = c.playlist.timestamp;
     let playing = c.playing_song().cloned();
-    let entries: Vec<(usize, Entry, Option<Song>)> = (offset..length.min(offset + limit))
+    // no limit is `usize::MAX`: the sum must not wrap
+    let end = length.min(offset.saturating_add(limit));
+    let entries: Vec<(usize, Entry, Option<Song>)> = (offset..end)
         .filter_map(|i| {
             let e = c.playlist.song(i)?.clone();
             let s = if Some(i) == index {
