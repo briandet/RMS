@@ -296,8 +296,10 @@ pub fn split_item_id(item_id: &str) -> Vec<String> {
         .map(str::to_string)
         .collect();
     if let Some(first) = parts.first() {
-        if first.len() >= 8
-            && first[..8].chars().all(|c| c.is_ascii_hexdigit())
+        // `get`: the eighth byte may be the middle of a character
+        if first
+            .get(..8)
+            .is_some_and(|id| id.chars().all(|c| c.is_ascii_hexdigit()))
             && first.chars().any(|c| c.is_ascii_alphabetic())
         {
             parts.remove(0);
@@ -1712,5 +1714,11 @@ mod tests {
         assert_eq!(split_item_id("3.1"), vec!["3", "1"]);
         assert_eq!(component_search("2_foo%20bar").as_deref(), Some("foo bar"));
         assert_eq!(escape_search("foo bar"), "foo%20bar");
+    }
+
+    #[test]
+    fn an_item_id_with_a_letter_across_its_eighth_byte() {
+        // not a session id to drop, and not a place to cut a str
+        assert_eq!(split_item_id("aaaaaaaé.1"), vec!["aaaaaaaé", "1"]);
     }
 }
