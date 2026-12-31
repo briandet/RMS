@@ -61,12 +61,13 @@ impl Subscriptions {
         let k2 = k.clone();
         let task = crate::util::spawn(async move {
             let mut deadline: Option<tokio::time::Instant> = None;
-            let periodic = if timeout > 0.0 {
-                Some(Duration::from_secs_f64(timeout))
-            } else {
-                None
-            };
-            let mut next_periodic = periodic.map(|p| tokio::time::Instant::now() + p);
+            // An interval that is no length of time (`subscribe:inf`), or one that ends past
+            // what a clock can say, is none: the query is still run when something changes.
+            let periodic = Duration::try_from_secs_f64(timeout)
+                .ok()
+                .filter(|p| !p.is_zero());
+            let next = move || periodic.and_then(|p| tokio::time::Instant::now().checked_add(p));
+            let mut next_periodic = next();
             loop {
                 let wake = match (deadline, next_periodic) {
                     (Some(a), Some(b)) => Some(a.min(b)),
@@ -88,7 +89,7 @@ impl Subscriptions {
                     } => {}
                 }
                 deadline = None;
-                next_periodic = periodic.map(|p| tokio::time::Instant::now() + p);
+                next_periodic = next();
                 let mut r = virgin.clone();
                 r.status = super::request::Status::Dispatchable;
                 let r = super::dispatch::execute(&server2, r).await;

@@ -77,3 +77,33 @@ fn request_before_subscribe() {
         "serverstatus result not on the stream: {seen}"
     );
 }
+
+/// A subscription whose interval is no length of time (`subscribe:inf`) is one without an
+/// interval: its subscriber is still told when something changes.
+#[test]
+fn a_subscription_whose_interval_is_no_length_of_time() {
+    use std::io::{BufRead, BufReader};
+    let music = tempfile::tempdir().unwrap();
+    let server = start_server(music.path());
+    let mut p = FakePlayer::connect(server.slim);
+    p.expect(b"audg", Duration::from_secs(5));
+    // past what a Duration holds, past what a point in time holds, and no number at all
+    for (interval, volume) in [("inf", 31), ("1e300", 32), ("1.5e19", 33), ("nan", 34)] {
+        let mut subscriber = TcpStream::connect(("127.0.0.1", server.cli)).unwrap();
+        subscriber
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        writeln!(subscriber, "{MAC_S} status - 1 subscribe:{interval}").unwrap();
+        let mut told = BufReader::new(subscriber);
+        let mut line = String::new();
+        told.read_line(&mut line).unwrap();
+        assert!(line.contains("status"), "{interval}: {line}");
+        cli(server.cli, &format!("{MAC_S} mixer volume {volume}"));
+        line.clear();
+        let _ = told.read_line(&mut line);
+        assert!(
+            line.contains(&format!("mixer%20volume%3A{volume}")),
+            "subscribe:{interval} was not told of the change: {line:?}"
+        );
+    }
+}
