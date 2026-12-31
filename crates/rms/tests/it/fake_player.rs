@@ -304,6 +304,23 @@ fn cometd_and_cli_notifications() {
     assert!(got, "listen output contains the mixer command");
 }
 
+/// A name too long for a slimproto frame is not sent to the player, and that is all: what
+/// the server sends next still arrives.
+#[test]
+fn a_name_too_long_for_a_frame_does_not_end_the_connection() {
+    let (music, _files) = make_music();
+    let server = start_server(music.path());
+    let mut p = FakePlayer::connect(server.slim);
+    p.expect(b"setd", Duration::from_secs(5));
+    p.expect(b"audg", Duration::from_secs(5));
+    cli(
+        server.cli,
+        &format!("{} name {}", MAC_S, "n".repeat(70_000)),
+    );
+    cli(server.cli, &format!("{} mixer volume 25", MAC_S));
+    p.expect(b"audg", Duration::from_secs(5));
+}
+
 /// Wait for the next `grfe` frame with an animation (not `c`), answering with `ANIC`.
 fn expect_transition(p: &mut FakePlayer) -> u8 {
     let deadline = Instant::now() + Duration::from_secs(5);

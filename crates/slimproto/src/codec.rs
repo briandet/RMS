@@ -39,8 +39,7 @@ impl Encoder<ServerFrame> for SlimprotoCodec {
     type Error = Error;
 
     fn encode(&mut self, item: ServerFrame, dst: &mut BytesMut) -> Result<(), Error> {
-        item.encode(dst);
-        Ok(())
+        item.encode(dst)
     }
 }
 
@@ -48,8 +47,7 @@ impl Encoder<&ServerFrame> for SlimprotoCodec {
     type Error = Error;
 
     fn encode(&mut self, item: &ServerFrame, dst: &mut BytesMut) -> Result<(), Error> {
-        item.encode(dst);
-        Ok(())
+        item.encode(dst)
     }
 }
 

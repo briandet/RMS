@@ -119,11 +119,15 @@ async fn handle(
             tokio::select! {
                 _ = writer_cancel.cancelled() => break,
                 f = rx.recv() => match f {
-                    Some(frame) => {
-                        if sink.send(frame).await.is_err() {
-                            break;
+                    Some(frame) => match sink.send(frame).await {
+                        Ok(()) => {}
+                        // a frame that does not fit one (a name of 70,000 letters) is not
+                        // sent, and the connection goes on
+                        Err(slimproto::Error::TooLarge(len)) => {
+                            warn!("{}: a frame of {} bytes is too long to send", peer, len);
                         }
-                    }
+                        Err(_) => break,
+                    },
                     None => break,
                 }
             }

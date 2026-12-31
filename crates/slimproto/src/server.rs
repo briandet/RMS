@@ -750,22 +750,26 @@ impl ServerFrame {
         }
     }
 
-    /// Encode a complete wire frame: `u16 BE (len+4) | op | payload`.
-    pub fn encode(&self, out: &mut BytesMut) {
+    /// Encode a complete wire frame: `u16 BE (len+4) | op | payload`.  A frame longer than
+    /// those 16 bits can say is an error, and `out` is left as it was.
+    pub fn encode(&self, out: &mut BytesMut) -> Result<(), crate::Error> {
         let mut payload = BytesMut::with_capacity(64);
         self.encode_payload(&mut payload);
         let len = payload.len() + 4;
-        assert!(len <= u16::MAX as usize, "server frame too large");
+        if len > u16::MAX as usize {
+            return Err(crate::Error::TooLarge(len as u32));
+        }
         out.reserve(2 + len);
         out.put_u16(len as u16);
         out.put_slice(&self.op());
         out.put_slice(&payload);
+        Ok(())
     }
 
-    pub fn to_bytes(&self) -> Bytes {
+    pub fn to_bytes(&self) -> Result<Bytes, crate::Error> {
         let mut b = BytesMut::new();
-        self.encode(&mut b);
-        b.freeze()
+        self.encode(&mut b)?;
+        Ok(b.freeze())
     }
 }
 
@@ -795,7 +799,7 @@ mod tests {
     #[test]
     fn strm_stop_frame_layout() {
         let f = ServerFrame::strm(StrmHeader::simple(StrmCommand::Stop, 0, 0));
-        let b = f.to_bytes();
+        let b = f.to_bytes().unwrap();
         assert_eq!(b.len(), 2 + 4 + 24);
         assert_eq!(&b[0..2], &[0, 28]);
         assert_eq!(&b[2..6], b"strm");
@@ -816,7 +820,7 @@ mod tests {
             header: h,
             request: req.clone(),
         };
-        let b = f.to_bytes();
+        let b = f.to_bytes().unwrap();
         assert_eq!(
             u16::from_be_bytes([b[0], b[1]]) as usize,
             4 + 24 + req.len()
@@ -876,20 +880,22 @@ mod tests {
                 spdif: true,
                 dac: true
             }
-            .to_bytes()[..],
+            .to_bytes()
+            .unwrap()[..],
             &[0, 6, b'a', b'u', b'd', b'e', 1, 1]
         );
         assert_eq!(
-            &ServerFrame::Setd { id: 0, value: None }.to_bytes()[..],
+            &ServerFrame::Setd { id: 0, value: None }.to_bytes().unwrap()[..],
             &[0, 5, b's', b'e', b't', b'd', 0]
         );
-        let v = ServerFrame::Vers("9.2.0".into()).to_bytes();
+        let v = ServerFrame::Vers("9.2.0".into()).to_bytes().unwrap();
         assert_eq!(&v[..], b"\x00\x09vers9.2.0");
         let s = ServerFrame::Serv {
             ip: 0xc0a80001,
             sync_group_id: Some(42),
         }
-        .to_bytes();
+        .to_bytes()
+        .unwrap();
         assert_eq!(&s[6..10], &[0xc0, 0xa8, 0, 1]);
         assert_eq!(&s[10..], b"0000000042");
         let c = ServerFrame::Cont {
@@ -897,11 +903,32 @@ mod tests {
             loop_: false,
             guids: vec![],
         }
-        .to_bytes();
+        .to_bytes()
+        .unwrap();
         assert_eq!(&c[6..], &[0, 0, 0x3e, 0x80, 0, 0, 0]);
         assert_eq!(
-            &ServerFrame::Dsco.to_bytes()[..],
+            &ServerFrame::Dsco.to_bytes().unwrap()[..],
             &[0, 4, b'd', b's', b'c', b'o']
         );
+    }
+
+    #[test]
+    fn a_frame_too_long_for_its_length_is_an_error() {
+        let name = |len| ServerFrame::Setd {
+            id: 0,
+            value: Some(Bytes::from(vec![b'n'; len])),
+        };
+        // length + op + id + value: 65,535 at most
+        assert_eq!(name(65_530).to_bytes().unwrap().len(), 2 + 65_535);
+        let mut out = BytesMut::new();
+        assert!(matches!(
+            name(65_531).encode(&mut out),
+            Err(crate::Error::TooLarge(65_536))
+        ));
+        assert!(matches!(
+            name(70_000).encode(&mut out),
+            Err(crate::Error::TooLarge(_))
+        ));
+        assert!(out.is_empty());
     }
 }
