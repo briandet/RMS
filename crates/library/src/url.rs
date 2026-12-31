@@ -66,7 +66,9 @@ pub fn file_url_from_path(p: &Path) -> String {
 }
 
 pub fn is_file_url(u: &str) -> bool {
-    u.len() >= 7 && u[..7].eq_ignore_ascii_case("file://")
+    // `get`: the seventh byte may be the middle of a character
+    u.get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
 }
 
 pub fn is_remote_url(u: &str) -> bool {
@@ -234,5 +236,15 @@ mod tests {
         assert_eq!(strip_anchor(u), "file:///a/b.flac");
         assert_eq!(file_name(u), "b.flac");
         assert_eq!(plain_title("file:///a/01_my_song.mp3", false), "01 my song");
+    }
+
+    #[test]
+    fn a_file_url_is_known_by_its_scheme() {
+        assert!(is_file_url("file:///a/b.flac"));
+        assert!(is_file_url("FILE:///a/b.flac"));
+        assert!(!is_file_url("http://example.com/a.mp3"));
+        assert!(!is_file_url("file:/"));
+        // seven bytes in is the middle of a letter: four letters of two bytes each
+        assert!(!is_file_url("Кино"));
     }
 }
