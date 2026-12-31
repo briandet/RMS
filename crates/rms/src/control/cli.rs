@@ -42,7 +42,17 @@ pub async fn listen(server: Arc<Server>) -> anyhow::Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     info!("CLI listening on {}", addr);
     loop {
-        let (sock, peer) = listener.accept().await?;
+        // A connection that cannot be taken (no file descriptor left, or it was gone
+        // again) is not the end of the listener, which is the end of the server.  The
+        // pause is for the first: until a descriptor is free, every try fails at once.
+        let (sock, peer) = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("CLI: cannot take a connection: {}", e);
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+        };
         let server = server.clone();
         crate::util::spawn(async move {
             debug!("CLI connection from {}", peer);

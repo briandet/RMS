@@ -1267,3 +1267,44 @@ fn the_last_player_left_in_a_sync_group_is_no_longer_grouped() {
         "{groups:?}"
     );
 }
+
+/// Out of file descriptors, the listeners for players and for the CLI wait and go on: a
+/// connection that cannot be taken is not the end of the server.
+#[test]
+#[cfg(target_os = "linux")]
+fn out_of_file_descriptors_the_server_stays_up() {
+    let music = tempfile::tempdir().unwrap();
+    let mut server = start_server(music.path());
+    cli(server.cli, "version ?");
+    std::thread::sleep(Duration::from_millis(500));
+    // room for ten more files than the server has open now
+    let pid = server.child.id().to_string();
+    let open = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .count();
+    let limit = format!("--nofile={0}:{0}", open + 10);
+    let set = Command::new("prlimit")
+        .args(["--pid", &pid, &limit])
+        .status();
+    if !set.is_ok_and(|s| s.success()) {
+        eprintln!("prlimit not available - skipping");
+        return;
+    }
+    for port in [server.cli, server.slim] {
+        // more connections than there is room for, held open
+        let held: Vec<TcpStream> = (0..30)
+            .filter_map(|_| TcpStream::connect(("127.0.0.1", port)).ok())
+            .collect();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(
+            server.child.try_wait().unwrap().is_none(),
+            "the server is gone"
+        );
+        // and once they are closed, there is room again
+        drop(held);
+        assert_eq!(
+            cli(server.cli, "version ?").last().map(String::as_str),
+            Some("9.2.0")
+        );
+    }
+}
