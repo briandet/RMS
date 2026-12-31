@@ -741,9 +741,15 @@ struct UploadParams {
 async fn post_track(
     State(s): State<Arc<Server>>,
     ApiQuery(q): ApiQuery<UploadParams>,
-    data: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    request: axum::extract::Request,
 ) -> Response {
-    let data = match data {
+    // Refused before the file is taken in: as an argument, the body would be read first,
+    // up to a gigabyte of it, to be told no.
+    if let Some(why) = crate::tagedit::blocked(&s) {
+        return error(StatusCode::FORBIDDEN, why);
+    }
+    use axum::extract::FromRequest;
+    let data = match axum::body::Bytes::from_request(request, &s).await {
         Ok(b) => b,
         Err(e) => return error(e.status(), e.body_text()),
     };

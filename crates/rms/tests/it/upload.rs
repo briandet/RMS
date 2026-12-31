@@ -81,6 +81,24 @@ fn uploads_become_tracks() {
     assert_eq!(code, 403, "{body}");
     assert!(body.contains("edit_files"), "{body}");
     assert!(!music.path().join("Uploads").exists());
+    // and refused before the file is taken in: a gigabyte that is announced and does not
+    // come is not waited for
+    let mut announced = TcpStream::connect(("127.0.0.1", server.http)).unwrap();
+    announced
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        announced,
+        "POST /api/v1/tracks?name=a.flac HTTP/1.1\r\nHost: x\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: 1000000000\r\n\r\n"
+    )
+    .unwrap();
+    announced.write_all(&flac[..100]).unwrap();
+    let mut status = [0u8; 12];
+    announced
+        .read_exact(&mut status)
+        .expect("an answer before the file has come");
+    assert_eq!(&status, b"HTTP/1.1 403");
 
     // on, but without a login: still refused
     let (code, _) = http_json(
