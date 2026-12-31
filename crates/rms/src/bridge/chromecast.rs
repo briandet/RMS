@@ -132,7 +132,8 @@ pub async fn run(server: Arc<Server>) {
             tokio::time::sleep(CYCLE).await;
             continue;
         }
-        if mdns.is_none() {
+        // (with --no-discovery only the devices given by hand, like the other bridges)
+        if mdns.is_none() && !server.config.no_discovery {
             mdns = Mdns::start();
         }
 

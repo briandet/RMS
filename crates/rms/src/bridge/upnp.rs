@@ -60,9 +60,12 @@ pub async fn run(server: Arc<Server>) {
                 for location in &configured {
                     add(&server, location, true, &mut known).await;
                 }
-                for location in search().await {
-                    if !configured.contains(&location) {
-                        add(&server, &location, false, &mut known).await;
+                // (with --no-discovery only the renderers given by hand)
+                if !server.config.no_discovery {
+                    for location in search().await {
+                        if !configured.contains(&location) {
+                            add(&server, &location, false, &mut known).await;
+                        }
                     }
                 }
             }

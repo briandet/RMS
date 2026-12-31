@@ -126,7 +126,8 @@ pub struct Config {
     #[arg(long, env = "RMS_SLIMPROTO_PORT", default_value_t = 3483)]
     pub slimproto_port: u16,
 
-    /// Disable the UDP discovery responder.
+    /// Disable the UDP discovery responder, and don't look for AirPlay, Chromecast, and UPnP
+    /// devices on the network: only those given by hand are used.
     #[arg(long)]
     pub no_discovery: bool,
 
