@@ -301,6 +301,40 @@ fn a_next_track_without_audio_is_skipped() {
     assert_eq!(field(&st, "playlist_cur_index").as_deref(), Some("2"));
 }
 
+/// A CLI connection that is reset (closed with its answer unread) is given up like one that
+/// is closed: the server does not keep its socket.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_cli_connection_that_is_reset_is_not_kept() {
+    let music = tempfile::tempdir().unwrap();
+    let server = start_server(music.path());
+    let open_files = || {
+        std::fs::read_dir(format!("/proc/{}/fd", server.child.id()))
+            .unwrap()
+            .count()
+    };
+    // once to settle: what the first connection makes the server open stays open
+    cli(server.cli, "serverstatus 0 10");
+    std::thread::sleep(Duration::from_millis(500));
+    let before = open_files();
+    for _ in 0..20 {
+        let mut s = TcpStream::connect(("127.0.0.1", server.cli)).unwrap();
+        s.write_all(b"serverstatus 0 10\n").unwrap();
+        // the answer is there and stays unread: closing now resets the connection
+        s.peek(&mut [0u8; 1]).unwrap();
+        drop(s);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while open_files() > before + 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let after = open_files();
+    assert!(
+        after <= before + 2,
+        "{before} files open before 20 reset connections, {after} after"
+    );
+}
+
 #[test]
 fn cometd_and_cli_notifications() {
     let (music, _files) = make_music();

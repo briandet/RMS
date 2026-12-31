@@ -112,8 +112,17 @@ async fn handle(server: Arc<Server>, sock: TcpStream) -> anyhow::Result<()> {
 
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
+    // A read that fails (the connection was reset) ends the connection as its end does:
+    // returned from here, the tasks below would keep the socket.
+    let mut ended = Ok(());
     'outer: loop {
-        let n = rd.read(&mut chunk).await?;
+        let n = match rd.read(&mut chunk).await {
+            Ok(n) => n,
+            Err(e) => {
+                ended = Err(e.into());
+                break;
+            }
+        };
         if n == 0 {
             break;
         }
@@ -152,7 +161,7 @@ async fn handle(server: Arc<Server>, sock: TcpStream) -> anyhow::Result<()> {
     server.subscriptions.unregister_connection(&cnx);
     drop(tx);
     let _ = writer.await;
-    Ok(())
+    ended
 }
 
 enum LineResult {
