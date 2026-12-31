@@ -463,7 +463,7 @@ pending: number, };
 
 export type Queue = { version: number, length: number, index?: number, offset: number, items: Array<Track>, };
 
-export type Item = { "type": "track", id: number, } | { "type": "tracks", ids: Array<number>, } | { "type": "album", id: number, } | { "type": "artist", id: number, } | { "type": "genre", id: number, } | { "type": "year", year: number, } | { "type": "playlist", id: number, } | { "type": "folder", id: number, } | { "type": "url", url: string, } | { "type": "favorite", id: string, } | { "type": "spotify", id: string, } | { "type": "listenbrainz", id: string, } | { "type": "radio", id: string, } | { "type": "query", q: string, sort: Array<TableSort>, };
+export type Item = { "type": "track", id: number, } | { "type": "tracks", ids: Array<number>, } | { "type": "album", id: number, } | { "type": "artist", id: number, } | { "type": "genre", id: number, } | { "type": "year", year: number, } | { "type": "playlist", id: number, } | { "type": "folder", id: number, } | { "type": "url", url: string, } | { "type": "video", id: number, restart?: boolean, } | { "type": "videos", folder: string, } | { "type": "favorite", id: string, } | { "type": "spotify", id: string, } | { "type": "listenbrainz", id: string, } | { "type": "radio", id: string, } | { "type": "query", q: string, sort: Array<TableSort>, };
 
 export type EnqueueMode = "play" | "add" | "next";
 
@@ -937,6 +937,29 @@ export type SpotifyPatch = { learn?: boolean, };
 
 export type ServerSettings = { library_name: string, media_dirs: Array<string>, 
 /**
+ * Folders of the video library (apart from the music).
+ */
+video_dirs: Array<string>, 
+/**
+ * When a video's picture is converted to H.264 for the players that show it: `auto`
+ * (when it isn't what every Chromecast and browser plays), `always`, `never`.
+ */
+video_transcode: string, 
+/**
+ * What converts a picture: `auto` (the GPU when it can), `software`, `nvenc`, `qsv`,
+ * `vaapi`.
+ */
+video_encoder: string, 
+/**
+ * The ffmpeg encoder that comes to (`libx264`, `h264_vaapi`, …); `""` until found out.
+ */
+video_encoder_used: string, 
+/**
+ * The language (`en`) subtitles are shown in when a video has them; `""`: only when
+ * chosen for a video.
+ */
+video_subtitles: string, 
+/**
  * Scan what changes in the music folders as it changes.
  */
 watch_folders: boolean, 
@@ -1091,7 +1114,7 @@ adventurous: number,
  */
 scrobble_to: Array<string>, };
 
-export type ServerSettingsPatch = { library_name?: string, media_dirs?: Array<string>, watch_folders?: boolean, upnp_players?: boolean, chromecast_players?: boolean, airplay_players?: boolean, radio_direct?: boolean, art_folder?: string, online_artist_images?: boolean, spotify_bitrate?: number, spotify_normalisation?: boolean, musicbrainz?: boolean, acoustid_key?: string, edit_files?: boolean, file_name_template?: string, listenbrainz?: boolean, scrobble_spotify?: boolean, effnet?: boolean, visualizer_size?: string, visualizer_render_size?: string, visualizer_fps?: string, visualizer_quality?: number, visualizer_preset_seconds?: number, visualizer_receiver_app?: string, transition_type?: number, transition_duration?: number, replay_gain_mode?: number, dont_stop_the_music?: string, adventurous?: number, scrobble_to?: Array<string>, };
+export type ServerSettingsPatch = { library_name?: string, media_dirs?: Array<string>, video_dirs?: Array<string>, video_transcode?: string, video_encoder?: string, video_subtitles?: string, watch_folders?: boolean, upnp_players?: boolean, chromecast_players?: boolean, airplay_players?: boolean, radio_direct?: boolean, art_folder?: string, online_artist_images?: boolean, spotify_bitrate?: number, spotify_normalisation?: boolean, musicbrainz?: boolean, acoustid_key?: string, edit_files?: boolean, file_name_template?: string, listenbrainz?: boolean, scrobble_spotify?: boolean, effnet?: boolean, visualizer_size?: string, visualizer_render_size?: string, visualizer_fps?: string, visualizer_quality?: number, visualizer_preset_seconds?: number, visualizer_receiver_app?: string, transition_type?: number, transition_duration?: number, replay_gain_mode?: number, dont_stop_the_music?: string, adventurous?: number, scrobble_to?: Array<string>, };
 
 export type ScanMode = "changes" | "playlists" | "full";
 
@@ -1135,8 +1158,141 @@ export type ToRenderer = { "type": "load", url: string, format: string,
 /**
  * For `pcm`.
  */
-pcm?: Pcm, autostart: boolean, } | { "type": "preload", url: string, format: string, pcm?: Pcm, } | { "type": "pause" } | { "type": "resume", at?: number, } | { "type": "stop" } | { "type": "volume", volume: number, muted: boolean, } | { "type": "hold", ms: number, } | { "type": "skip", ms: number, };
+pcm?: Pcm, autostart: boolean, 
+/**
+ * For a video (`mp4v`) that has them.
+ */
+subtitles?: Subtitles, } | { "type": "preload", url: string, format: string, pcm?: Pcm, subtitles?: Subtitles, } | { "type": "pause" } | { "type": "resume", at?: number, } | { "type": "stop" } | { "type": "volume", volume: number, muted: boolean, } | { "type": "hold", ms: number, } | { "type": "skip", ms: number, };
 
 export type FromRenderer = { "type": "ready" } | { "type": "started" } | { "type": "progress", elapsed: number, duration?: number, jiffies?: number, } | { "type": "clock", jiffies: number, } | { "type": "fetched" } | { "type": "paused" } | { "type": "resumed" } | { "type": "ended" } | { "type": "error", message: string, };
 
 export type Pcm = { bits: number, rate: number, channels: number, little_endian: boolean, };
+
+export type Subtitles = { 
+/**
+ * The video's id in the library (`PATCH /api/v1/videos/{id}` chooses a track).
+ */
+video: number, tracks: Array<SubtitleSource>, 
+/**
+ * The `id` of the track to show; absent: none.
+ */
+active?: string, };
+
+export type SubtitleSource = { id: string, label: string, 
+/**
+ * Two letters when known (`en`).
+ */
+language?: string, 
+/**
+ * WebVTT, server-relative.
+ */
+url: string, };
+
+export type Video = { id: number, 
+/**
+ * What plays it (`file://…`).
+ */
+url: string, title: string, 
+/**
+ * The folder it is in, relative to its video folder (`""`: the top).
+ */
+folder: string, 
+/**
+ * Seconds.
+ */
+duration?: number, width?: number, height?: number, 
+/**
+ * `h264`, `hevc`, …
+ */
+video_codec?: string, 
+/**
+ * Codec of its first audio track; absent for a silent video.
+ */
+audio_codec?: string, 
+/**
+ * Its poster, relative to the server root (a JPEG, 480 wide).
+ */
+artwork: string, 
+/**
+ * Bytes.
+ */
+size: number, 
+/**
+ * Unix time it was first seen.
+ */
+added: number, 
+/**
+ * Where it was stopped (seconds in): playing it goes on from there.  Absent: from the
+ * beginning.
+ */
+position?: number, 
+/**
+ * It has been played to its end.
+ */
+watched: boolean, 
+/**
+ * Its subtitle tracks: the text tracks in the file and the subtitle files next to it.
+ */
+subtitles: Array<SubtitleTrack>, 
+/**
+ * The `id` of the track shown when it plays (chosen for it, or by
+ * `video_subtitles` of the settings); absent: none.
+ */
+subtitle?: string, };
+
+export type VideoList = { 
+/**
+ * The folder listed (`""`: the top).
+ */
+folder: string, 
+/**
+ * Names of its sub-folders.
+ */
+folders: Array<string>, videos: Array<Video>, 
+/**
+ * Videos in the whole library.
+ */
+total: number, 
+/**
+ * Video folders are set.
+ */
+configured: boolean, 
+/**
+ * A scan of the video folders runs.
+ */
+scanning: boolean, };
+
+export type VideoScan = { 
+/**
+ * Videos in the folders.
+ */
+found: number, 
+/**
+ * New or changed ones.
+ */
+updated: number, 
+/**
+ * Ones that are gone.
+ */
+removed: number, };
+
+export type VideoPatch = { 
+/**
+ * The subtitle track to show (a [`SubtitleTrack`] id); `""`: none; `"auto"`: as the
+ * settings say.  A player showing the video now loads it again where it is.
+ */
+subtitle?: string, 
+/**
+ * Whether it has been played to its end.  `true` also forgets where it was stopped.
+ */
+watched?: boolean, 
+/**
+ * Where playing it goes on from (seconds in); 0: from the beginning.
+ */
+position?: number, };
+
+export type SubtitleTrack = { id: string, label: string, 
+/**
+ * Two letters when known (`en`).
+ */
+language?: string, };

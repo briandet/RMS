@@ -174,6 +174,7 @@ pub fn announce(
             how: super::command::Enqueue::Play {
                 start: None,
                 fade: None,
+                seek: None,
             },
         },
     );

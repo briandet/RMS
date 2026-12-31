@@ -2,7 +2,7 @@
 //! A test, so a stale file fails CI; `UPDATE_TYPES=1 cargo test -p rms typescript` rewrites it.
 
 use super::model::*;
-use crate::bridge::{FromRenderer, Pcm, ToRenderer};
+use crate::bridge::{FromRenderer, Pcm, SubtitleSource, Subtitles, ToRenderer};
 use ts_rs::{Config, TS};
 
 fn declarations() -> String {
@@ -115,6 +115,13 @@ fn declarations() -> String {
         ToRenderer,
         FromRenderer,
         Pcm,
+        Subtitles,
+        SubtitleSource,
+        Video,
+        VideoList,
+        VideoScan,
+        VideoPatch,
+        SubtitleTrack,
     );
     out
 }

@@ -24,6 +24,10 @@
   #canvas, #media, .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #media { object-fit: contain; background: var(--stage); visibility: hidden; }
   body.video #media { visibility: visible; }
+  /* a film: the small track card and its shade stay off the picture */
+  body.film .rms-track.on.small, body.film .rms-track-shade.on.small { opacity: 0; }
+  /* a video's subtitles */
+  #media::cue { font-family: var(--sans); font-size: 4.4vh; color: #fff; background: rgba(0, 0, 0, .55); }
   body:not(.draw) #canvas { visibility: hidden; }
 
   /* the now-playing screen: the cover, blurred and dimmed, behind the track */

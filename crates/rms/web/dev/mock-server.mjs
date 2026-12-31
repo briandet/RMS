@@ -174,7 +174,45 @@ const settings = {
   visualizer_quality: { value: 30, min: 18, max: 45 },
   visualizer_preset_seconds: { value: 30, min: 5, max: 600 },
   visualizer_receiver_app: '',
+  video_dirs: ['/srv/videos'], video_transcode: 'auto', video_encoder: 'auto', video_encoder_used: 'h264_vaapi', video_subtitles: '',
 };
+// the video library: files in folders, apart from the music
+const videos = [
+  ['Films', 'Big Buck Bunny', 596, 1080], ['Films', 'Sintel', 888, 1080], ['Films', 'Tears of Steel', 734, 2160],
+  ['Shows/Mock Show/Season 1', 'Mock Show S01E01', 1320, 720], ['Shows/Mock Show/Season 1', 'Mock Show S01E02', 1295, 720],
+  ['', 'Holiday 2024', 204, 1080],
+].map(([folder, title, duration, height], i) => ({
+  id: i + 1, url: `file:///srv/videos/${folder ? folder + '/' : ''}${title}.mkv`, title, folder, duration,
+  width: Math.round((height * 16) / 9), height, video_codec: height > 1080 ? 'hevc' : 'h264', audio_codec: 'aac',
+  artwork: `imageproxy/video${i + 1}/image`, size: 700e6, added: Math.floor(Date.now() / 1000) - i * 86400,
+  // one stopped part-way, one watched; some with subtitles
+  ...(i === 1 ? { position: 312 } : {}), watched: i === 0,
+  subtitles: i < 3 ? [{ id: 's0', label: 'English', language: 'en' }, { id: 'f:de.srt', label: 'German', language: 'de' }] : [],
+  ...(i === 2 ? { subtitle: 's0' } : {}),
+}));
+function patchVideoMock(v, b) {
+  for (const k of Object.keys(b)) if (!['subtitle', 'watched', 'position'].includes(k)) throw bad(`unknown field \`${k}\``);
+  if ('subtitle' in b) {
+    if (b.subtitle && b.subtitle !== 'auto' && !v.subtitles.some((t) => t.id === b.subtitle)) throw bad(`no subtitle track ${b.subtitle}`);
+    if (b.subtitle && b.subtitle !== 'auto') v.subtitle = b.subtitle; else delete v.subtitle;
+  }
+  if ('watched' in b) { v.watched = !!b.watched; if (v.watched) delete v.position; }
+  if ('position' in b) { if (b.position > 0) v.position = b.position; else delete v.position; }
+  return v;
+}
+function videoList(q) {
+  const dirs = settings.video_dirs;
+  const base = { total: dirs.length ? videos.length : 0, configured: dirs.length > 0, scanning: false };
+  if (!dirs.length) return { folder: '', folders: [], videos: [], ...base };
+  const term = q.get('q');
+  if (term) return { folder: '', folders: [], videos: videos.filter((v) => matches(v.title, term)), ...base };
+  const folder = q.get('folder') || '';
+  const below = videos.map((v) => v.folder).filter((f) => (folder ? f.startsWith(folder + '/') : f));
+  const folders = [...new Set(below.map((f) => (folder ? f.slice(folder.length + 1) : f).split('/')[0]))].sort();
+  return { folder, folders, videos: videos.filter((v) => v.folder === folder), ...base };
+}
+const videoTrack = (v) => ({ id: -1000 - v.id, title: v.title, url: v.url, remote: false, duration: v.duration, type: 'vid', coverid: `v${v.id}` });
+
 const scan = { running: false, start: 0, total: tracks.length };
 let lastscan = Math.floor(Date.now() / 1000) - 3600 * 5;
 
@@ -315,6 +353,8 @@ function itemTracks(it) {
     case 'year': return albums.filter((a) => a.year === +it.year).flatMap((a) => a.tracks);
     case 'playlist': return (playlists.find((x) => x.id === +it.id)?.trackIds || []).map((id) => trackById.get(id));
     case 'folder': { const f = folders.get(+it.id); return f ? folderTracks(f) : []; }
+    case 'video': return videos.filter((v) => v.id === +it.id).map(videoTrack);
+    case 'videos': return videos.filter((v) => !it.folder || v.folder === it.folder || v.folder.startsWith(it.folder + '/')).map(videoTrack);
     case 'url': return [tracks.find((x) => x.url === it.url) || radioTrack(it.url, 'Stream')];
     case 'favorite': {
       const f = allFavorites().find((x) => x.id === it.id);
@@ -420,6 +460,10 @@ function patchServerSettings(b) {
     if (!(k in settings)) throw bad(`unknown field \`${k}\``);
     if (k === 'spotify_bitrate' && ![96, 160, 320].includes(v)) throw bad('spotify_bitrate must be 96, 160 or 320');
     if (k === 'media_dirs' && !Array.isArray(v)) throw bad('media_dirs must be a list');
+    if (k === 'video_dirs' && !Array.isArray(v)) throw bad('video_dirs must be a list');
+    if (k === 'video_encoder_used') throw bad('unknown field `video_encoder_used`');
+    if (k === 'video_encoder' && !['auto', 'software', 'nvenc', 'qsv', 'vaapi'].includes(v)) throw bad('video_encoder must be auto, software, nvenc, qsv or vaapi');
+    if (k === 'video_transcode' && !['auto', 'always', 'never'].includes(v)) throw bad('video_transcode must be auto, always or never');
     if (k === 'visualizer_receiver_app') {
       const id = String(v).trim().toUpperCase();
       if (id && !/^[0-9A-F]{8}$/.test(id)) throw bad('visualizer_receiver_app: a Cast app id is 8 hex digits, like 1A2B3C4D');
@@ -648,6 +692,15 @@ function route(method, parts, q, body) {
         }
         return page(pl.trackIds.map((t) => trackById.get(t)), q, trackNative);
       }
+      break;
+    }
+    case 'videos': {
+      if (id === 'rescan' && method === 'POST') return { found: settings.video_dirs.length ? videos.length : 0, updated: 0, removed: 0 };
+      if (GET && !id) return videoList(q);
+      const v = videos.find((x) => x.id === +id);
+      if (!v) throw notFound('video');
+      if (GET) return v;
+      if (method === 'PATCH') return patchVideoMock(v, body || {});
       break;
     }
     case 'folders': {

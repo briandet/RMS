@@ -34,6 +34,7 @@ are `STRICT`, and foreign keys are enforced.
 | `track_spectrum` | Spectrum bars per audio content (`spectrum.rs`): 20 readings a second of four bands' levels, 0–15 each, two to a byte; each band scaled to its own range in the track. |
 | `track_chromaprint` | A Chromaprint audio fingerprint of the first two minutes, per audio content (`print.rs`): the same recording in the library and in a stream. |
 | `remote_tracks` | Tracks of streaming services that played to their end (Spotify): metadata only, with their ISRC and, when the library has the same recording, `local_match`. Their analyses are in the tables above under `<source>:<id>`. |
+| `videos` | The video library (`video.rs`, [video.md](video.md)): a row per file of the video folders, with what `ffprobe` says of it (its text subtitle tracks among it), where it was stopped, whether it was watched and the subtitle track chosen for it. Apart from the music: no track, album or file row refers to it. Kept across wipes of the music library. |
 | `meta` | Key/value settings of the library (`last_scan`). |
 | `tracks_fts`, `albums_fts`, `artists_fts` | Full-text (FTS5) indexes over the search keys (`search_text`, `name_search`), kept in step by triggers. |
 

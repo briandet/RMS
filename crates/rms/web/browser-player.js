@@ -13,12 +13,16 @@
 //   the way a Squeezebox does.  Tracks follow each other without a gap.
 // - <audio> elements: any format the browser plays, but only roughly in step.
 //
+// A video (format `mp4v`) plays in a <video> element instead, with its picture
+// (video-player.js); the other players of its sync group play its sound.
+//
 // Lock-screen and media-key controls come from the Media Session API.
 
 import { serverRoot, command, sizedArtwork } from './api.js';
 import { store, on, emit } from './store.js';
 import { storage, toast } from './util.js';
 import { createWebAudioPlayer } from './web-audio-player.js';
+import { createVideoPlayer, videoSupported, VIDEO_FORMAT } from './video-player.js';
 
 /** @typedef {import('./api-types').ToRenderer} ToRenderer */
 /** @typedef {import('./api-types').FromRenderer} FromRenderer */
@@ -28,6 +32,7 @@ const PRECISE = 'rms.browserPrecise';
 const QUALITY = 'rms.browserQuality';
 const ID = 'rms.browserId';
 const NAME = 'rms.browserName';
+const VIDEO = 'rms.browserVideo';
 /** In this tab's session storage: this page is the one playing (so a reload keeps it). */
 const HERE = 'rms.browserPlayer.here';
 /** How often a page waiting for the player (another page has it) looks whether it's free. */
@@ -86,6 +91,8 @@ export const browserPlayer = {
   /** What it decodes, once known: LMS codes (`flc`, `ops`; `pcm` always). */
   decodes: [],
   name: () => storage.get(NAME) || defaultName(),
+  /** Shows videos (unless turned off, or the browser can't play them). */
+  video: () => videoSupported() && storage.get(VIDEO) !== '0',
   connected: () => !!socket && socket.readyState === WebSocket.OPEN && !!browserPlayer.playerId,
   /** Another tab or window of this browser is the player (this one waits). */
   elsewhere: false,
@@ -99,8 +106,22 @@ let retryTimer = null;
 /** The engine playing: {@link webAudio} or {@link htmlAudio}. */
 let engine = null;
 
+/**
+ * What plays the current track: `engine` (audio), or {@link video} for a video.  A track
+ * preloaded for the other one waits in `pendingNext` until the current track ends.
+ */
+let playing = null;
+let pendingNext = null;
+
 /** @param {FromRenderer} msg */
 function report(msg) {
+  // the next track plays on the other engine (a video after music, music after a video)
+  if (msg.type === 'ended' && pendingNext && engine) {
+    const next = pendingNext;
+    pendingNext = null;
+    dispatch(engine, { ...next, type: 'load', autostart: true });
+    return;
+  }
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
 
@@ -270,6 +291,50 @@ export function browserAudioTap() {
   return engine === webAudio && browserPlayer.connected() ? webAudio.tap() : null;
 }
 
+// ------------------------------------------------------------------ video
+
+const video = createVideoPlayer({
+  report: (m) => report(m),
+  absolute,
+  needGesture,
+  playerId: () => browserPlayer.playerId,
+});
+
+/** Hand a message of the server to what plays the track: `audio`, or the video player. */
+function dispatch(audio, msg) {
+  const wanted = () => (msg.format === VIDEO_FORMAT ? video : audio);
+  switch (msg.type) {
+    case 'load': {
+      pendingNext = null;
+      const to = wanted();
+      if (playing && playing !== to) playing.stop();
+      playing = to;
+      to.handle(msg);
+      break;
+    }
+    case 'preload':
+      if (wanted() === playing) {
+        pendingNext = null;
+        playing.handle(msg);
+      } else {
+        pendingNext = msg;
+      }
+      break;
+    case 'stop':
+      pendingNext = null;
+      playing = null;
+      video.stop();
+      audio.handle(msg);
+      break;
+    case 'volume':
+      audio.handle(msg);
+      video.handle(msg);
+      break;
+    default:
+      (playing || audio).handle(msg);
+  }
+}
+
 // ------------------------------------------------------------------ the connection
 
 /**
@@ -293,7 +358,10 @@ async function connect({ takeover = session.get() } = {}) {
   base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = await engine.query();
   if (socket || !browserPlayer.enabled()) return;
-  const q = new URLSearchParams({ id: browserId(), name: browserPlayer.name(), ...query, ...(takeover ? { takeover: '1' } : {}) });
+  const q = new URLSearchParams({
+    id: browserId(), name: browserPlayer.name(), ...query,
+    ...(browserPlayer.video() ? { video: '1' } : {}), ...(takeover ? { takeover: '1' } : {}),
+  });
   const ws = new WebSocket(`${base.href}api/v1/browser-player?${q}`);
   const own = engine;
   socket = ws;
@@ -317,13 +385,16 @@ async function connect({ takeover = session.get() } = {}) {
       emit('browser-player', browserPlayer);
       return;
     }
-    own.handle(msg);
+    dispatch(own, msg);
   });
   ws.addEventListener('close', () => {
     if (socket !== ws) return;
     socket = null;
     browserPlayer.playerId = null;
     own.stop();
+    video.stop();
+    playing = null;
+    pendingNext = null;
     emit('browser-player', browserPlayer);
     if (!browserPlayer.enabled()) return;
     if (browserPlayer.elsewhere) {
@@ -354,6 +425,9 @@ function disconnect() {
   session.set(false);
   ws?.close();
   engine?.stop();
+  video.stop();
+  playing = null;
+  pendingNext = null;
   emit('browser-player', browserPlayer);
 }
 
@@ -361,8 +435,9 @@ function disconnect() {
  * Turn "play in this browser" on or off, or change how it plays (call from a click:
  * browsers only play after one).
  */
-export function setBrowserPlayer(on, name, precise, quality) {
+export function setBrowserPlayer(on, name, precise, quality, showVideo) {
   if (name !== undefined) storage.set(NAME, name.trim());
+  if (showVideo !== undefined) storage.set(VIDEO, showVideo ? '1' : '0');
   if (precise !== undefined) storage.set(PRECISE, precise ? '1' : '0');
   if (quality !== undefined && quality !== browserPlayer.quality()) {
     storage.set(QUALITY, quality);
@@ -373,6 +448,7 @@ export function setBrowserPlayer(on, name, precise, quality) {
   if (on) {
     browserPlayer.selectWhenConnected = true;
     (browserPlayer.precise() ? webAudio : htmlAudio).unlock();
+    if (browserPlayer.video()) video.unlock();
     // turned on (or changed) here: play here
     connect({ takeover: true });
   }

@@ -25,7 +25,8 @@
 //
 // Open it in a browser with ?dev&src=<audio url>[&title=…&artist=…&album=…&art=<url>]
 // [&visualizer=draw|off] to try it without a Chromecast; add &engine to play it on the
-// Web Audio player (as RMS's RENDER would), &debug for the frame rate.
+// Web Audio player (as RMS's RENDER would), &debug for the frame rate, or &video
+// [&subs=<WebVTT url>] when src is a video (as RMS's LOAD of one would).
 import { Visualiser, TrackOverlay } from './viz.js';
 import { createWebAudioPlayer } from './web-audio-player.js';
 import { decodableFormats } from './decoders.js';
@@ -105,6 +106,33 @@ function applySettings(s) {
 }
 
 /** `draw`, `video` or `off` (see the top). */
+/**
+ * A video's subtitles (WebVTT, timed for its stream): tracks of the media element, the
+ * chosen one showing.  `tracks`: [{label, language, url, active}], or nothing.
+ */
+function setSubtitles(tracks) {
+  media.querySelectorAll('track').forEach((t) => t.remove());
+  for (const t of Array.isArray(tracks) ? tracks : []) {
+    if (!t || !t.active || !t.url) continue;
+    const el = document.createElement('track');
+    el.kind = 'subtitles';
+    el.label = t.label || 'Subtitles';
+    if (t.language) el.srclang = t.language;
+    el.src = t.url;
+    el.default = true;
+    // TVs crop their edges: the lines end above the bottom tenth, not on the last row
+    el.addEventListener('load', () => {
+      for (const cue of el.track.cues || []) {
+        cue.snapToLines = false;
+        cue.line = 90;
+        cue.lineAlign = 'end';
+      }
+    });
+    media.append(el);
+    el.track.mode = 'showing';
+  }
+}
+
 function setMode(m) {
   mode = ['draw', 'video', 'off'].includes(m) ? m : 'draw';
   document.body.classList.toggle('draw', mode === 'draw');
@@ -384,20 +412,7 @@ function startCast() {
   const C = framework.messages.Command;
   player.setSupportedMediaCommands(C.ALL_BASIC_MEDIA | (C.PLAYBACK_RATE || 8192), true);
   castPlayer = player;
-  player.setMessageInterceptor(framework.messages.MessageType.LOAD, (req) => {
-    if (engineActive) {
-      // from Web Audio to the media element
-      engineActive = false;
-      engine.handle({ type: 'stop' });
-    }
-    // the track's length from the library: Cast's own for a stream is Infinity
-    loadedDuration = known(req.media?.duration);
-    const rms = (req.customData && req.customData.rms) || {};
-    const video = String(req.media?.contentType || '').startsWith('video/');
-    setMode(video ? 'video' : rms.visualizer);
-    applySettings(rms);
-    return req;
-  });
+  player.setMessageInterceptor(framework.messages.MessageType.LOAD, prepareLoad);
   player.addEventListener(framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
     const info = player.getMediaInformation() || {};
     trackStart = 0;
@@ -425,6 +440,29 @@ function startCast() {
   }
 }
 
+/**
+ * Get ready for what a LOAD brings (Cast's player then plays it on the media element):
+ * what to show with it, and a video's subtitles.
+ */
+function prepareLoad(req) {
+  if (engineActive) {
+    // from Web Audio to the media element
+    engineActive = false;
+    engine.handle({ type: 'stop' });
+  }
+  // the track's length from the library: Cast's own for a stream is Infinity
+  loadedDuration = known(req.media?.duration);
+  const rms = (req.customData && req.customData.rms) || {};
+  const video = String(req.media?.contentType || '').startsWith('video/');
+  setMode(video ? 'video' : rms.visualizer);
+  // a video file (not the visualiser's video): the track shows when it starts and while
+  // it is paused, then leaves the picture alone
+  document.body.classList.toggle('film', video && !!rms.film);
+  applySettings(rms);
+  setSubtitles(video ? rms.subtitles : null);
+  return req;
+}
+
 function startDev() {
   started = true;
   overlay = new TrackOverlay($('stage'), { smallAfter: SMALL_AFTER });
@@ -442,8 +480,16 @@ function startDev() {
     window.rmsEngine = engine;
     return;
   }
+  // a video (&video, with &subs=<WebVTT url>): through what a LOAD of one goes through
+  if (params.has('video')) {
+    const subs = params.get('subs');
+    prepareLoad({
+      media: { contentType: 'video/mp4' },
+      customData: { rms: { visualizer: 'video', film: true, subtitles: subs ? [{ label: 'Subtitles', language: 'en', url: new URL(subs, location.href).href, active: true }] : [] } },
+    });
+  }
   media.src = src;
-  media.loop = true;
+  media.loop = !params.has('video');
   showTrack({
     title: params.get('title') || src.split('/').pop(),
     artist: params.get('artist') || '',

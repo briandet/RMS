@@ -899,3 +899,66 @@ body.viz-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .viz-bar { transition: none; } }
 .np-viz { color: var(--muted); }
 .np-viz:hover { color: var(--accent) !important; }
+
+/* ---------------------------------------------------------------- videos */
+.video-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); margin-top: 12px; }
+.video-card .card-link { width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.video-card .art, .video-card .actions { aspect-ratio: 16 / 9; }
+.video-card .art { background: #111; }
+.video-search { flex: 1; min-width: 160px; max-width: 360px; }
+.video-note { margin: 0 0 12px; }
+
+/* The picture of a video playing in this browser (video-player.js): a dock in the corner,
+   or the whole window ("theatre"). */
+.video-stage {
+  position: fixed; z-index: 60; right: 16px; bottom: 16px;
+  width: min(420px, calc(100vw - 32px)); aspect-ratio: 16 / 9;
+  background: #000; color: #fff; border-radius: var(--radius); overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+.video-stage[hidden] { display: none; }
+.video-stage video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.video-stage.theatre { inset: 0; width: auto; aspect-ratio: auto; border-radius: 0; z-index: 900; }
+.video-stage:fullscreen { inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+body.video-theatre { overflow: hidden; }
+.video-title, .video-bar { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity .2s; }
+.video-title {
+  top: 0; padding: 10px 14px 24px; font-weight: 600; font-size: .95rem; pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .7), transparent);
+}
+.video-bar {
+  bottom: 0; display: flex; align-items: center; gap: 6px; padding: 24px 8px 6px;
+  background: linear-gradient(to top, rgba(0, 0, 0, .8), transparent);
+}
+.video-stage:hover .video-title, .video-stage:hover .video-bar,
+.video-stage:focus-within .video-title, .video-stage:focus-within .video-bar,
+.video-stage.show-bar .video-title, .video-stage.show-bar .video-bar,
+.video-stage.paused .video-title, .video-stage.paused .video-bar { opacity: 1; }
+.video-bar .icon-btn { color: #fff; flex: none; }
+.video-bar .icon-btn:hover { background: rgba(255, 255, 255, .16); }
+.video-time { font-size: .8rem; font-variant-numeric: tabular-nums; flex: none; min-width: 2.6em; text-align: center; }
+.video-seek { flex: 1; min-width: 0; }
+.video-seek::-webkit-slider-runnable-track { background: linear-gradient(to right, #fff var(--fill, 0%), rgba(255, 255, 255, .3) var(--fill, 0%)); }
+.video-seek::-moz-range-track { background: rgba(255, 255, 255, .3); }
+.video-seek::-moz-range-progress { background: #fff; }
+.video-seek::-webkit-slider-thumb, .video-seek::-moz-range-thumb { background: #fff; }
+@media (max-width: 600px) {
+  .video-stage:not(.theatre) { right: 8px; bottom: 8px; width: min(300px, calc(100vw - 16px)); }
+}
+@media (prefers-reduced-motion: reduce) { .video-title, .video-bar { transition: none; } }
+
+/* a video stopped part-way, or watched; its subtitles in the player */
+.video-card .art .video-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, .35); }
+.video-card .art .video-progress > span { display: block; height: 100%; background: var(--accent); }
+.video-watched {
+  position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0, 0, 0, .65); color: #fff;
+}
+.video-watched .icon { width: 16px; height: 16px; }
+.video-subs {
+  flex: none; max-width: 9.5em; padding: 2px 4px; font-size: .8rem;
+  color: #fff; background: rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .4); border-radius: 6px;
+}
+.video-subs option { color: #111; background: #fff; }
+.video-stage video::cue { font-family: var(--font); background: rgba(0, 0, 0, .6); color: #fff; }

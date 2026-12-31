@@ -109,6 +109,8 @@ pub fn mime_for_format(fmt: &str) -> Option<&'static str> {
         "wvp" => "audio/x-wavpack",
         "mpc" => "audio/x-musepack",
         "ape" => "audio/monkeys-audio",
+        // a video's stream with the picture in it (`crate::video`)
+        "mp4v" => "video/mp4",
         _ => return None,
     })
 }
@@ -254,6 +256,7 @@ pub fn open_song(
     let track = song.track.clone();
     let start = seek.unwrap_or(0.0).max(0.0);
     song.start_offset = start;
+    song.video = None;
     let rate = rate_limit(players);
     let sr_limit = samplerate_limit(players, track.samplerate);
     let all_https = players.iter().all(|p| p.state.lock().caps.can_https);
@@ -296,6 +299,11 @@ pub fn open_song(
         crate::util::path_from_file_url(&track.url).ok_or_else(|| "PROBLEM_OPENING".to_string())?;
     if !path.exists() {
         return Err("PROBLEM_OPENING".into());
+    }
+    if let Some(video) = &track.video {
+        return open_video(
+            server, song, players, &supported, &path, video, rate, sr_limit,
+        );
     }
     let src = track.content_type.as_str();
     let cue = track.cue_start.is_some() || track.cue_end.is_some();
@@ -429,6 +437,107 @@ pub fn open_song(
             sr_limit.or(track.samplerate).unwrap_or(44100) * track.samplesize.unwrap_or(16) * 2,
         ),
         _ => track.bitrate,
+    };
+    Ok(OpenedSong {
+        stream_format: target.clone(),
+        spec: Some(StreamSpec {
+            source: SourceKind::Ffmpeg { args },
+            format: target,
+            song_id: song.id,
+            shared: None,
+        }),
+        direct_url: None,
+        stream_bitrate,
+        can_seek: true,
+    })
+}
+
+/// A video file: its sound as a converted stream for the players that only play audio,
+/// and the stream with the picture (`song.video`) for those that show it.  Both start at
+/// the same moment of the file.
+#[allow(clippy::too_many_arguments)]
+fn open_video(
+    server: &Arc<Server>,
+    song: &mut Song,
+    players: &[Arc<Player>],
+    supported: &[String],
+    path: &std::path::Path,
+    video: &crate::player::song::VideoInfo,
+    rate: u32,
+    sr_limit: Option<u32>,
+) -> Result<OpenedSong, String> {
+    if !server.has_ffmpeg() {
+        return Err("PROBLEM_CONVERT_FILE".into());
+    }
+    let track = song.track.clone();
+    let shown = players.iter().any(|p| crate::video::shows(p));
+    let plan = if shown {
+        crate::video::plan(server, video, path, song.start_offset)
+    } else {
+        crate::video::Plan {
+            copy: false,
+            start: song.start_offset,
+        }
+    };
+    // (a copied picture starts at a keyframe: the sound starts there too)
+    song.start_offset = plan.start;
+    let target = choose_transcode_target(&track.content_type, supported, rate)?;
+    let args = if video.has_audio {
+        let input = path.to_string_lossy();
+        let mut a = ffmpeg_args(&input, &target, plan.start, None, rate, sr_limit, &track);
+        // (the stream with the picture plays this much late: see `video::sound_delay`)
+        let delay = if shown {
+            (crate::video::sound_delay(video, plan) * 1000.0).round() as u32
+        } else {
+            0
+        };
+        if let Some(i) = a.iter().position(|x| x == "-dn").filter(|_| delay > 0) {
+            a.splice(
+                i + 1..i + 1,
+                ["-af".to_string(), format!("adelay={delay}:all=1")],
+            );
+        }
+        a
+    } else {
+        // silence for as long as the picture lasts
+        let left = track.secs.map(|d| (d - plan.start).max(0.0));
+        let mut a = ffmpeg_args(
+            "anullsrc=r=44100:cl=stereo",
+            &target,
+            0.0,
+            left,
+            rate,
+            None,
+            &track,
+        );
+        if let Some(i) = a.iter().position(|x| x == "-i") {
+            a.splice(i..i, ["-f".to_string(), "lavfi".to_string()]);
+        }
+        a
+    };
+    info!(
+        "{}: video from {:.1}s: sound as {}{}",
+        track.url,
+        plan.start,
+        target,
+        match (shown, plan.copy) {
+            (false, _) => ", no player shows the picture",
+            (true, true) => ", picture copied",
+            (true, false) => ", picture converted",
+        }
+    );
+    song.video = shown.then(|| StreamSpec {
+        source: SourceKind::Ffmpeg {
+            args: crate::video::stream_args(server, path, video, plan),
+        },
+        format: crate::video::STREAM_FORMAT.into(),
+        song_id: song.id,
+        shared: None,
+    });
+    let stream_bitrate = match target.as_str() {
+        "mp3" => Some(if rate > 0 { rate } else { 320 } * 1000),
+        "pcm" => Some(sr_limit.unwrap_or(44100) * 16 * 2),
+        _ => None,
     };
     Ok(OpenedSong {
         stream_format: target.clone(),
@@ -818,7 +927,15 @@ pub fn send_stream_start(
     } else {
         player.new_stream_generation()
     };
-    if let Some(spec) = &song.spec {
+    // a player that shows video gets the stream with the picture, its own
+    let video = song.video.as_ref().filter(|_| crate::video::shows(player));
+    if let Some(video) = video {
+        // (with its subtitles, timed from where this stream starts)
+        let id = song.track.video.as_ref().map_or(0, |v| v.id);
+        let subtitles = crate::video::subtitles::for_stream(server, id, song.start_offset);
+        crate::video::subtitles::set_loaded(player.id, subtitles);
+        player.set_pending_stream(gen, video.clone());
+    } else if let Some(spec) = &song.spec {
         let mut spec = spec.clone();
         spec.shared = p.shared.clone();
         player.set_pending_stream(gen, spec);

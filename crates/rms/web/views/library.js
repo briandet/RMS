@@ -4,6 +4,7 @@
 //
 // Routes (hash):
 //   #/library/<tab>                 tab = artists|albums|genres|years|folders|playlists|favorites
+//   #/library/videos/<folder>       the video library (views/videos.js)
 //   #/library/artist/<id>?name=     albums by artist
 //   #/library/album/<id>?name=      album tracks
 //   #/library/tags/<id>?name=       the album's tags and its MusicBrainz release
@@ -22,6 +23,7 @@ import { tagsPage, releaseLabel } from './tags.js';
 import { trackPage } from './track.js';
 import { render as tablePage } from './table.js';
 import { learnedPage } from './learned.js';
+import { videosPage } from './videos.js';
 import {
   getAlbumRelease, getArtists, getArtist, getAlbums, getAlbum, getGenres, getYears, getFolder, getPlaylists,
   getPlaylist, getPlaylistTracks, getFavorites, getRadio, getSpotify, getSpotifyItems, sizedArtwork,
@@ -39,7 +41,7 @@ import {
 const TABS = [
   ['artists', 'Artists'], ['albums', 'Albums'], ['genres', 'Genres'], ['years', 'Years'],
   ['folders', 'Folders'], ['table', 'Table'], ['playlists', 'Playlists'], ['favorites', 'Favorites'], ['radio', 'Radio'],
-  ['spotify', 'Spotify'], ['listenbrainz', 'ListenBrainz'],
+  ['spotify', 'Spotify'], ['listenbrainz', 'ListenBrainz'], ['videos', 'Videos'],
 ];
 /** How an artist's albums are grouped on their page, in order. */
 const RELEASE_GROUPS = [
@@ -103,6 +105,8 @@ function tabsNav(active) {
 const crumbRoot = (tab) => ({ label: TABS.find(([k]) => k === tab)?.[1] || 'Library', href: `#/library/${tab}` });
 
 const ROUTES = {
+  videos: videosPage,
+
   // ------------------------------------------------------------ artists
   artists(v) {
     v.crumbs([crumbRoot('artists')]);

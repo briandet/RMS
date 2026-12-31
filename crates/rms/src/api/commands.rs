@@ -82,8 +82,22 @@ pub async fn run(
         Command::Unsync => PlayerCommand::Unsync,
         Command::Enqueue { item, mode, start } => {
             let item = resolve_query(server, item).await?;
+            // a video goes on from where it was stopped
+            let seek = match (&item, mode) {
+                (Item::Video { id, restart }, EnqueueMode::Play) if *restart != Some(true) => {
+                    server
+                        .library
+                        .video(*id)
+                        .and_then(|v| crate::video::watching::resume_position(&v))
+                }
+                _ => None,
+            };
             let how = match mode {
-                EnqueueMode::Play => Enqueue::Play { start, fade: None },
+                EnqueueMode::Play => Enqueue::Play {
+                    start,
+                    fade: None,
+                    seek,
+                },
                 EnqueueMode::Add => Enqueue::Add,
                 EnqueueMode::Next => Enqueue::Next,
             };
@@ -99,7 +113,10 @@ pub async fn run(
                 Item::ListenBrainz { id } => crate::plugins::listenbrainz::entries(server, &id)
                     .await
                     .map_err(CommandError::Failed)?,
-                other => core::entries_for(server, &core_item(other)).await,
+                other => match super::videos::entries(server, &other) {
+                    Some(videos) => videos?,
+                    None => core::entries_for(server, &core_item(other)).await,
+                },
             };
             PlayerCommand::Enqueue { entries, how }
         }
@@ -122,6 +139,7 @@ pub async fn run(
             let how = Enqueue::Play {
                 start: None,
                 fade: None,
+                seek: None,
             };
             let out = execute(server, p, PlayerCommand::Enqueue { entries, how })?;
             return Ok(CommandResult {
@@ -159,7 +177,10 @@ pub async fn item_entries(server: &Arc<Server>, item: Item) -> Result<Vec<Entry>
         Item::ListenBrainz { id } => crate::plugins::listenbrainz::entries(server, &id)
             .await
             .map_err(CommandError::Failed),
-        other => Ok(core::entries_for(server, &core_item(other)).await),
+        other => match super::videos::entries(server, &other) {
+            Some(videos) => videos,
+            None => Ok(core::entries_for(server, &core_item(other)).await),
+        },
     }
 }
 
@@ -188,8 +209,10 @@ fn core_item(item: Item) -> core::Item {
         Item::Playlist { id } => core::Item::Playlist(id),
         Item::Folder { id } => core::Item::Folder(id),
         Item::Url { url } => core::Item::Url(url),
-        // resolved to its tracks first (resolve_query)
-        Item::Query { .. } => core::Item::Tracks(Vec::new()),
+        // resolved to its tracks first (resolve_query), or to entries (videos::entries)
+        Item::Query { .. } | Item::Video { .. } | Item::Videos { .. } => {
+            core::Item::Tracks(Vec::new())
+        }
         Item::Favorite { id } => core::Item::Favorite(id),
         Item::Spotify { id } | Item::Radio { id } | Item::ListenBrainz { id } => {
             core::Item::Url(id)

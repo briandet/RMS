@@ -527,6 +527,7 @@ async fn playlist(server: Arc<Server>, mut r: Request) -> Request {
         _ => Enqueue::Play {
             start: None,
             fade: None,
+            seek: None,
         },
     };
     let _ = run(&server, &p, PlayerCommand::Enqueue { entries, how });

@@ -583,6 +583,7 @@ impl Driver {
                 format,
                 pcm,
                 autostart,
+                ..
             } => {
                 self.next = None;
                 self.tail.clear();
@@ -602,7 +603,9 @@ impl Driver {
                     self.report(FromRenderer::Ready).await;
                 }
             }
-            ToRenderer::Preload { url, format, pcm } => {
+            ToRenderer::Preload {
+                url, format, pcm, ..
+            } => {
                 self.next = self.open(&url, &format, pcm).await;
             }
             ToRenderer::Pause => {

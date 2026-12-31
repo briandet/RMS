@@ -92,6 +92,8 @@ pub enum Enqueue {
     Play {
         start: Option<usize>,
         fade: Option<f64>,
+        /// Start this many seconds into the track.
+        seek: Option<f64>,
     },
     /// Append.
     Add,
@@ -653,7 +655,7 @@ fn enqueue(server: &Arc<Server>, p: &Arc<Player>, entries: Vec<Entry>, how: Enqu
     let c = ctrl(p);
     let mut c = c.lock();
     let index = match how {
-        Enqueue::Play { start, fade } => {
+        Enqueue::Play { start, fade, seek } => {
             c.stop();
             c.playlist.clear();
             c.queue.clear();
@@ -671,7 +673,7 @@ fn enqueue(server: &Arc<Server>, p: &Arc<Player>, entries: Vec<Entry>, how: Enqu
                 }
                 let cc = p.controller();
                 let mut c = cc.lock();
-                c.play(Some(j), None, fade);
+                c.play(Some(j), seek, fade);
                 playlist_changed(&mut c);
                 drop(c);
                 server

@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::Message;
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn get(http: u16, path: &str) -> Value {
+pub(crate) async fn get(http: u16, path: &str) -> Value {
     let path = path.to_string();
     tokio::task::spawn_blocking(move || {
         let (code, body) = http_json(http, "GET", &path, None);
@@ -21,7 +21,7 @@ async fn get(http: u16, path: &str) -> Value {
     .unwrap()
 }
 
-async fn command(http: u16, player: &str, body: Value) -> Value {
+pub(crate) async fn command(http: u16, player: &str, body: Value) -> Value {
     let path = format!("/api/v1/players/{}/command", player.replace(':', "%3A"));
     tokio::task::spawn_blocking(move || {
         let (code, text) = http_json(http, "POST", &path, Some(&body.to_string()));
@@ -33,13 +33,13 @@ async fn command(http: u16, player: &str, body: Value) -> Value {
 }
 
 /// The socket and the messages a `recv` skipped, which later ones still get.
-struct Browser {
-    ws: Ws,
-    skipped: Vec<Value>,
+pub(crate) struct Browser {
+    pub(crate) ws: Ws,
+    pub(crate) skipped: Vec<Value>,
 }
 
 /// The next message of type `want` from the server.
-async fn recv(b: &mut Browser, want: &str) -> Value {
+pub(crate) async fn recv(b: &mut Browser, want: &str) -> Value {
     if let Some(i) = b.skipped.iter().position(|v| v["type"] == want) {
         return b.skipped.remove(i);
     }
@@ -60,14 +60,19 @@ async fn recv(b: &mut Browser, want: &str) -> Value {
     }
 }
 
-async fn send(b: &mut Browser, v: Value) {
+pub(crate) async fn send(b: &mut Browser, v: Value) {
     b.ws.send(Message::Text(v.to_string().into()))
         .await
         .unwrap();
 }
 
 /// Wait until the player's state satisfies `ok`.
-async fn wait_player(http: u16, id: &str, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
+pub(crate) async fn wait_player(
+    http: u16,
+    id: &str,
+    what: &str,
+    ok: impl Fn(&Value) -> bool,
+) -> Value {
     let path = format!("/api/v1/players/{}", id.replace(':', "%3A"));
     for _ in 0..100 {
         // (a player that just connected may not be there yet)

@@ -55,6 +55,32 @@ pub struct Identity {
     pub accurate: bool,
 }
 
+/// The subtitles of a video ([`crate::video::subtitles`]), for a renderer that shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Subtitles {
+    /// The video's id in the library (`PATCH /api/v1/videos/{id}` chooses a track).
+    #[ts(type = "number")]
+    pub video: i64,
+    pub tracks: Vec<SubtitleSource>,
+    /// The `id` of the track to show; absent: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active: Option<String>,
+}
+
+/// A subtitle track, timed for the stream it comes with.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct SubtitleSource {
+    pub id: String,
+    pub label: String,
+    /// Two letters when known (`en`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language: Option<String>,
+    /// WebVTT, server-relative.
+    pub url: String,
+}
+
 /// What raw (`pcm`) samples are like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 pub struct Pcm {
@@ -139,6 +165,10 @@ pub enum ToRenderer {
         #[ts(optional)]
         pcm: Option<Pcm>,
         autostart: bool,
+        /// For a video (`mp4v`) that has them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subtitles: Option<Subtitles>,
     },
     /// The track after the current one: start it when the current one ends.
     Preload {
@@ -147,6 +177,9 @@ pub enum ToRenderer {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pcm: Option<Pcm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subtitles: Option<Subtitles>,
     },
     Pause,
     /// Resume, or start what was loaded without autostart; for an accurate renderer
@@ -287,6 +320,9 @@ struct Playback {
     asked_next: bool,
     /// The next track is preloaded.
     next: bool,
+    /// Told to stop, and nothing loaded since: what the renderer still reports is of the
+    /// track that was stopped.
+    stopped: bool,
 }
 
 impl Playback {
@@ -476,12 +512,32 @@ async fn on_frame(
                         warn!("{}: strm without a request", identity.name);
                         return vec![*b"STMn"];
                     };
-                    let format = format_code(h.format.byte());
+                    // a video for a renderer that shows it: the stream with the picture
+                    // (the `strm` names the format of its sound)
+                    let video = server
+                        .player(&identity.mac)
+                        .and_then(|p| p.pending_stream())
+                        .is_some_and(|(_, spec)| spec.format == crate::video::STREAM_FORMAT);
+                    let format = if video {
+                        crate::video::STREAM_FORMAT.to_string()
+                    } else {
+                        format_code(h.format.byte())
+                    };
                     let pcm = (format == "pcm").then(|| pcm_of(&h));
+                    let subtitles = video
+                        .then(|| crate::video::subtitles::loaded(&identity.mac))
+                        .flatten();
                     // a start while a track plays is the next one (we asked with STMd)
                     if pb.playing && pb.asked_next {
                         pb.next = true;
-                        let _ = to.send(ToRenderer::Preload { url, format, pcm }).await;
+                        let _ = to
+                            .send(ToRenderer::Preload {
+                                url,
+                                format,
+                                pcm,
+                                subtitles,
+                            })
+                            .await;
                         return vec![*b"STMc"];
                     }
                     let autostart = matches!(h.autostart, b'1' | b'3');
@@ -496,6 +552,7 @@ async fn on_frame(
                             format,
                             pcm,
                             autostart,
+                            subtitles,
                         })
                         .await;
                     vec![*b"STMc"]
@@ -524,7 +581,10 @@ async fn on_frame(
                     Vec::new()
                 }
                 StrmCommand::Stop => {
-                    *pb = Playback::default();
+                    *pb = Playback {
+                        stopped: true,
+                        ..Default::default()
+                    };
                     let _ = to.send(ToRenderer::Stop).await;
                     vec![*b"STMf"]
                 }
@@ -550,6 +610,12 @@ async fn on_frame(
 
 /// The status events a renderer report calls for.
 fn on_renderer(pb: &mut Playback, msg: FromRenderer) -> Vec<[u8; 4]> {
+    // A report of the track that was just stopped, on its way when the stop was sent.
+    // Taken as news, it would make the next track told to play look like the one after a
+    // playing track (a preload), which nothing would then start.
+    if pb.stopped && !matches!(msg, FromRenderer::Clock { .. }) {
+        return Vec::new();
+    }
     match msg {
         FromRenderer::Ready => vec![*b"STMl"],
         FromRenderer::Started => {
@@ -750,6 +816,25 @@ mod tests {
         let t = 0.5 + 0.75 * 40.0 + 10.0;
         let est = c.report(last - 1.0, true, at(t), at(t));
         assert!((last - 1.0..last).contains(&est), "{est}");
+    }
+
+    #[test]
+    fn reports_of_a_stopped_track_are_not_news() {
+        // stopped, with the old track's reports still on their way
+        let mut pb = Playback {
+            stopped: true,
+            ..Default::default()
+        };
+        assert!(on_renderer(&mut pb, FromRenderer::Started).is_empty());
+        let late = FromRenderer::Progress {
+            elapsed: 1.9,
+            duration: Some(2.0),
+            jiffies: None,
+        };
+        assert!(on_renderer(&mut pb, late).is_empty());
+        assert!(on_renderer(&mut pb, FromRenderer::Ended).is_empty());
+        // so the next track told to play is loaded, not taken for the one after
+        assert!(!pb.playing && !pb.asked_next);
     }
 
     #[test]

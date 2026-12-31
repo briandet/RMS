@@ -38,6 +38,8 @@ pub const MIGRATIONS: &[&str] = &[
     SCHEMA_V11_EFFNET,
     SCHEMA_V12_SPECTRUM,
     SCHEMA_V13_EFFNET_COLUMNS,
+    SCHEMA_V14_VIDEOS,
+    SCHEMA_V15_VIDEO_WATCHING,
 ];
 
 const SCHEMA_V1: &str = r#"
@@ -555,6 +557,39 @@ UPDATE track_effnet SET
   approachability = (SELECT json_extract(x.value, '$[1]') FROM json_each(labels, '$.moods') x WHERE json_extract(x.value, '$[0]') = 'approachability'),
   engagement = (SELECT json_extract(x.value, '$[1]') FROM json_each(labels, '$.moods') x WHERE json_extract(x.value, '$[0]') = 'engagement')
 WHERE labels IS NOT NULL;
+"#;
+
+/// Video files (`video.rs`): apart from the music, and left alone by a wipe of it.
+const SCHEMA_V14_VIDEOS: &str = r#"
+CREATE TABLE videos (
+  id          INTEGER PRIMARY KEY,
+  url         TEXT NOT NULL UNIQUE,
+  title       TEXT NOT NULL,
+  folder      TEXT NOT NULL,             -- its directory, relative to its video folder ('': the top)
+  duration    REAL,                      -- seconds
+  width       INTEGER,
+  height      INTEGER,
+  video_codec TEXT,                      -- 'h264', 'hevc', ...
+  pix_fmt     TEXT,                      -- 'yuv420p', ...
+  audio_codec TEXT,                      -- of the first audio track; NULL: silent
+  start_time  REAL NOT NULL DEFAULT 0,   -- timestamp the file starts at
+  reorder_delay REAL NOT NULL DEFAULT 0, -- seconds its frames are reordered over (B-frames)
+  size        INTEGER NOT NULL,
+  mtime       INTEGER NOT NULL,
+  added       INTEGER NOT NULL
+) STRICT;
+CREATE INDEX videos_folder ON videos (folder);
+"#;
+
+/// Watching videos: where one was stopped, and its subtitles.
+const SCHEMA_V15_VIDEO_WATCHING: &str = r#"
+ALTER TABLE videos ADD COLUMN position REAL;        -- seconds in, where it was stopped; NULL: not begun, or finished
+ALTER TABLE videos ADD COLUMN watched INTEGER NOT NULL DEFAULT 0;  -- 1: played to its end
+ALTER TABLE videos ADD COLUMN played_at INTEGER;    -- Unix time it last played
+ALTER TABLE videos ADD COLUMN subtitles TEXT NOT NULL DEFAULT '[]';  -- its text subtitle tracks (JSON, see video.rs)
+ALTER TABLE videos ADD COLUMN subtitle TEXT;        -- the track chosen for it; '': none; NULL: as the settings say
+-- (probed again by the next scan, for their subtitle tracks)
+UPDATE videos SET mtime = 0;
 "#;
 
 const SCHEMA_V10_TRACK_COVERS: &str = r#"

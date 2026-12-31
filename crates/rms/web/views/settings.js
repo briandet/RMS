@@ -10,6 +10,7 @@ import { store, on, currentPlayer } from '../store.js';
 import { h, icon, toast, plural } from '../util.js';
 import { connectHelp } from './common.js';
 import { browserPlayer, setBrowserPlayer, playHere, playableFormats, webAudioSupported } from '../browser-player.js';
+import { videoSupported } from '../video-player.js';
 
 export const cacheable = false;
 
@@ -454,6 +455,60 @@ export function render(node, { ctx }) {
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => addDir().focus() }, icon('add'), 'Add folder'),
       h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save folders')));
 
+    // Video folders: a library of their own (the Videos tab)
+    const videoList = h('ul', { class: 'dir-list', 'aria-label': 'Video folders' });
+    const addVideoDir = (path = '') => {
+      const input = h('input', { type: 'text', value: path, placeholder: '/path/to/videos', 'aria-label': 'Video folder path', spellcheck: 'false' });
+      const li = h('li', {}, icon('film'), input,
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Remove folder ${path || ''}`.trim(), title: 'Remove', onclick: () => { li.remove(); } }, icon('close')));
+      videoList.append(li);
+      return input;
+    };
+    const videoDirs = Array.isArray(settings.video_dirs) ? settings.video_dirs : [];
+    videoDirs.forEach((d) => addVideoDir(d));
+    if (!videoDirs.length) addVideoDir();
+    const videoForm = h('form', { class: 'field', onsubmit: async (e) => {
+      e.preventDefault();
+      const unique = [...new Set([...videoList.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean))];
+      await saveServer({ video_dirs: unique }, `Saved ${plural(unique.length, 'video folder')}. They are being scanned.`);
+    } },
+    h('label', {}, 'Video folders'),
+    h('p', { class: 'muted small' }, 'Folders on the server with films and other videos. They are kept apart from the music, under ', h('a', { href: '#/library/videos' }, 'Videos'), '.'),
+    videoList,
+    h('div', { class: 'inline-row' },
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => addVideoDir().focus() }, icon('add'), 'Add folder'),
+      h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save folders')));
+    const transcodeId = fieldId();
+    const transcodeField = h('div', { class: 'field' },
+      h('label', { for: transcodeId }, 'Video conversion'),
+      h('select', { id: transcodeId, onchange: (e) => saveServer({ video_transcode: e.target.value }) },
+        [['auto', 'When needed'], ['always', 'Always'], ['never', 'Never']]
+          .map(([v, l]) => h('option', { value: v, selected: (settings.video_transcode || 'auto') === v }, l))),
+      h('p', { class: 'muted small' }, 'A picture every screen plays (H.264 up to 1080p) is sent as it is; anything else is converted while it plays, which takes a fast server.'));
+
+    const pick = (label, key, options, help, after) => {
+      const id = fieldId();
+      const value = settings[key] ?? options[0][0];
+      const all = options.some(([v]) => v === value) ? options : [...options, [value, value]];
+      return h('div', { class: 'field' },
+        h('label', { for: id }, label),
+        h('select', { id, onchange: async (e) => { await saveServer({ [key]: e.target.value }); if (after) after(); } },
+          all.map(([v, l]) => h('option', { value: v, selected: v === value }, l))),
+        help && h('p', { class: 'muted small' }, help));
+    };
+    const used = settings.video_encoder_used;
+    const encoderField = pick('Convert videos with', 'video_encoder',
+      [['auto', 'The graphics card when it can'], ['software', 'The processor (libx264)'], ['nvenc', 'NVIDIA (NVENC)'], ['qsv', 'Intel Quick Sync'], ['vaapi', 'VA-API (Intel, AMD)']],
+      used ? `In use: ${used === 'libx264' ? 'the processor (libx264)' : used}. A graphics card that can’t do it is replaced by the processor.`
+        : 'A graphics card that can’t do it is replaced by the processor.',
+      // (which one it comes to is found out in a moment)
+      () => setTimeout(() => { if (alive) renderLibrary(); }, 1500));
+    const subtitleField = pick('Subtitles', 'video_subtitles',
+      [['', 'Only when chosen for a video'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'],
+        ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'], ['pl', 'Polish'], ['cs', 'Czech'], ['hu', 'Hungarian'], ['el', 'Greek'], ['tr', 'Turkish'],
+        ['ru', 'Russian'], ['uk', 'Ukrainian'], ['he', 'Hebrew'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean']],
+      'Videos with subtitles in this language show them. A video’s own choice (its menu under Videos, or the player) comes first.');
+
     const watchId = fieldId();
     const watchField = h('div', { class: 'field check' },
       h('input', { id: watchId, type: 'checkbox', checked: watching, onchange: async (e) => {
@@ -574,7 +629,7 @@ export function render(node, { ctx }) {
           ' (non-commercial use), and takes a second or two per song in the background, with the sound analysis. '),
         effState && h('span', { class: 'small block', role: settings.effnet_status === 'failed' ? 'alert' : null }, effState)));
 
-    libSection.replaceChildren(h('h2', { id: 'set-library' }, 'Library'), nameForm, dirsForm, watchField, artForm, onlineField, mbField, keyForm, effField, lbField, editField, recent);
+    libSection.replaceChildren(h('h2', { id: 'set-library' }, 'Library'), nameForm, dirsForm, watchField, videoForm, transcodeField, encoderField, subtitleField, artForm, onlineField, mbField, keyForm, effField, lbField, editField, recent);
   }
 
   // ---------------------------------------------------------------- scan
@@ -660,6 +715,7 @@ export function render(node, { ctx }) {
     }
     const checkId = fieldId();
     const preciseId = fieldId();
+    const videoId = fieldId();
     const nameId = fieldId();
     const nameInput = h('input', { id: nameId, type: 'text', value: browserPlayer.name(), maxlength: 64 });
     const state = !browserPlayer.enabled() ? 'Off.'
@@ -693,6 +749,13 @@ export function render(node, { ctx }) {
         h('label', { for: preciseId }, 'Keep in sync with other players',
           h('span', { class: 'muted small block' }, 'Plays through Web Audio, in step with the players it is synced with. Turn off to play through the browser’s own player, which some phones keep playing with the screen off.')))] : []),
       ...(browserPlayer.precise() ? [qualityField()] : []),
+      ...(videoSupported() ? [h('div', { class: 'field check' },
+        h('input', { id: videoId, type: 'checkbox', checked: browserPlayer.video(), onchange: (e) => {
+          setBrowserPlayer(browserPlayer.enabled(), undefined, undefined, undefined, e.target.checked);
+          renderBrowser();
+        } }),
+        h('label', { for: videoId }, 'Show videos',
+          h('span', { class: 'muted small block' }, 'A video played to this browser shows its picture here. Turn off to play only its sound.')))] : []),
       h('p', { class: 'muted small' }, browserPlayer.precise() ? audioNote() : `Formats: ${formats.join(', ')}.`));
   }
 
