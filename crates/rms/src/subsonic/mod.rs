@@ -310,9 +310,11 @@ fn decode_hex(s: &str) -> Option<String> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
-    let bytes: Option<Vec<u8>> = (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+    // by bytes: two bytes of a str can be half of a character
+    let bytes: Option<Vec<u8>> = s
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect();
     String::from_utf8(bytes?).ok()
 }
@@ -515,5 +517,13 @@ mod tests {
         assert_eq!(p.all("id"), vec!["1", "2"]);
         assert_eq!(p.get("songIdToAdd"), Some("3"));
         assert_eq!(decode_hex("736563726574").as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn a_hex_password_that_is_not_hex() {
+        assert_eq!(decode_hex("7"), None);
+        assert_eq!(decode_hex("zz"), None);
+        // two bytes in is the middle of the é
+        assert_eq!(decode_hex("aéa"), None);
     }
 }
