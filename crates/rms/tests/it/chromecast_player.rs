@@ -895,6 +895,9 @@ async fn a_chromecast_with_a_screen_plays_a_video() {
     play(json!({"type": "track", "id": 1}), "play").await;
     let load = dev.expect_type(NS_MEDIA, "LOAD").await;
     assert_eq!(load["media"]["contentType"], "audio/flac", "{load}");
+    // (its stream fetched, so that the next stream the device fetches is the video's)
+    dev.expect("the music's stream", |v| v["fetched"].is_string())
+        .await;
     wait_player(http, &id, "playing", |p| p["mode"] == "play").await;
 
     // the video: fragmented MP4 with the picture, for Cast's own player, shown as a video

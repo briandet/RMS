@@ -867,6 +867,12 @@ impl Cast {
                 } else {
                     self.next = Some(self.item(&url, &format, pcm, true));
                 }
+                // The track before it has already played to its end (the device was done
+                // before the next one came), and nothing else is on its way to the device:
+                // nothing will ask for this one, so on to it now.
+                if self.next.is_some() && self.media.is_none() && self.queued.is_none() {
+                    return self.finished().await;
+                }
             }
             ToRenderer::Pause => {
                 self.start_at = None;
